@@ -80,8 +80,38 @@ async function showPlanning(token){
  }
  function render(){
    content.replaceChildren();editor.replaceChildren();month.textContent=view.toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
-   select.hidden=mode!=="calendar";nav.hidden=mode==="classes"||mode==="reservations"||mode==="overview";
+   select.hidden=mode!=="calendar";nav.hidden=mode==="classes"||mode==="reservations"||mode==="overview"||mode==="communication";
    const id=select.value, days=new Date(view.getFullYear(),view.getMonth()+1,0).getDate(), dateAt=d=>iso(new Date(view.getFullYear(),view.getMonth(),d));
+   if(mode==="communication"){
+     const area=el("div","Chargement des réglages…");content.append(area);
+     call("/admin/communication").then(d=>{
+       if(!area.isConnected)return;area.replaceChildren();let revision=d.revision;
+       const fields={},specs=[["welcome","Texte libre affiché sous le visuel",4000,5],["confirmationSubject","Objet du mail de confirmation",180,0],["confirmationBody","Contenu du mail de confirmation",4000,9],["conventionSubject","Objet du mail de transmission de la convention",180,0],["conventionBody","Contenu du mail de transmission de la convention",4000,9]];
+       const preview=el("div"),status=el("p");status.setAttribute("role","status");preview.className="comm-preview";
+       area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est destiné au service administratif et comporte automatiquement le PDF en pièce jointe."));
+       let activeBody=null;
+       const vars=el("div");vars.className="toolbar";
+       for(const k of ["prenom","nom","formation","campus","date","reference","classe"]){const b=btn("{{"+k+"}}",()=>{const n=activeBody||fields.confirmationBody;if(!n)return;n.setRangeText("{{"+k+"}}",n.selectionStart??n.value.length,n.selectionEnd??n.value.length,"end");n.focus();showPreview();});vars.append(b);}
+       const sample={prenom:"Camille",nom:"MARTIN",formation:"BTS Tourisme",campus:"Campus Initial",date:"18/12/2026",reference:"IMM-EXEMPLE",classe:"TOA 1"};
+       const resolve=x=>x.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>sample[k]??"{{"+k+"}}");
+       function showPreview(){preview.replaceChildren();for(const [title,subject,body] of [["Confirmation candidat","confirmationSubject","confirmationBody"],["Transmission au service","conventionSubject","conventionBody"]]){preview.append(el("h4",title),el("strong",resolve(fields[subject].value)),el("p",resolve(fields[body].value)));if(body==="conventionBody")preview.append(el("small","Pièce jointe : Convention_MARTIN_Camille_Tourisme_2026-12-18.pdf"));}}
+       for(const [key,label,max,rows] of specs){
+         if(key==="confirmationSubject")area.append(el("h3","Mail de confirmation du rendez-vous"),el("p","Cliquez dans un objet ou un contenu, puis insérez une variable automatique."),vars);
+         if(key==="conventionSubject")area.append(el("h3","Mail de transmission de la convention"));
+         const n=rows?el("textarea"):inp("text","");if(rows)n.rows=rows;n.value=d.settings[key];n.maxLength=max;n.required=key!=="welcome";fields[key]=n;
+         if(key!=="welcome")n.addEventListener("focus",()=>{activeBody=n;});
+         n.addEventListener("input",showPreview);area.append(field(label,n));
+       }
+       const saveButton=btn("Enregistrer les textes et modèles",async()=>{
+         if(busy||!Object.values(fields).every(n=>n.reportValidity()))return;
+         if(!confirm("Publier le texte d’accueil et enregistrer les modèles de mails ? Aucun mail ne sera envoyé maintenant."))return;
+         busy=true;saveButton.disabled=true;status.textContent="Enregistrement…";
+         try{const response=await fetch(endpoint+"/admin/communication",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({revision,settings:Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]))}),cache:"no-store"});const result=await response.json();if(!response.ok)throw Error(result.error==="conflict"?"Un autre administrateur a modifié les textes. Rechargez cet onglet avant de recommencer.":result.error==="communication_variable"?"Une variable inconnue est présente dans un modèle.":result.error||response.status);revision=result.revision;status.textContent="Textes enregistrés. Le portail public affichera le nouveau texte après actualisation.";}
+         catch(e){status.textContent="Échec : "+e.message;}finally{busy=false;saveButton.disabled=false;}
+       });
+       area.append(saveButton,status,el("h3","Aperçu avec un candidat fictif"),preview);showPreview();
+     }).catch(e=>{area.textContent=e.message;});return;
+   }
    if(mode==="overview"){
      const area=el("div","Chargement des indicateurs…");content.append(area);
      call("/admin/reservations").then(d=>{
@@ -198,7 +228,7 @@ async function showPlanning(token){
    }));content.append(bulk);
  }
  nav.className="toolbar";nav.append(btn("‹",()=>{view.setMonth(view.getMonth()-1);render();}),month,btn("›",()=>{view.setMonth(view.getMonth()+1);render();}));
- const tabs=el("div");tabs.className="toolbar";for(const [m,t] of [["overview","Tableau de bord"],["calendar","Par classe"],["global","Vue globale"],["classes","Formations et classes"],["reservations","Réservations"]])tabs.append(btn(t,()=>{mode=m;render();}));tabs.append(btn("Actualiser",async()=>{try{await load();render();}catch(e){feedback.textContent=e.message;}}));
+ const tabs=el("div");tabs.className="toolbar";for(const [m,t] of [["overview","Tableau de bord"],["calendar","Par classe"],["global","Vue globale"],["classes","Formations et classes"],["reservations","Réservations"],["communication","Communication"]])tabs.append(btn(t,()=>{mode=m;render();}));tabs.append(btn("Actualiser",async()=>{try{await load();render();}catch(e){feedback.textContent=e.message;}}));
  const recipe=el("details"),output=el("p");recipe.append(el("summary","Nettoyage de la recette V0.6"),el("p","Supprime uniquement les inscriptions techniques RECETTE-V06 identifiées par le serveur."),btn("Nettoyer les tests V0.6",async()=>{if(busy||!confirm("Supprimer les réservations fictives V0.6 ?"))return;busy=true;try{const d=await call("/admin/reservation-change",{action:"cleanup-v06"});output.textContent=d.removed+" ligne(s) de recette supprimée(s).";}catch(e){output.textContent=e.message;}finally{busy=false;}}),output);panel.append(recipe);
  const previewBox=el("details"),previewCourse=el("select"),previewDate=inp("date",""),previewResult=el("pre");
  previewBox.append(el("summary","Recette métier V0.7"),el("p","Validation serveur d’un candidat fictif sur le vrai planning, sans enregistrement."),field("Formation",previewCourse),field("Date",previewDate),btn("Vérifier le créneau",async()=>{
