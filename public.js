@@ -7,6 +7,8 @@ const alternate=["BTS Comptabilité et Gestion","BTS Professions immobilières",
 const iso=(y,m,d)=>[y,String(m+1).padStart(2,"0"),String(d).padStart(2,"0")].join("-");
 const fmt=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
 function render(){
+ const address=way==="Apprentissage"?"Campus Alternance (CTM) — 31 boulevard Alfred de Musset, Saint-Étienne · 04 77 79 14 08":"Campus Initial — 5 rue Lamartine, 42000 Saint-Étienne · 04 77 92 36 27";
+ $("campusAddress").textContent=address;$("campusAddress").hidden=!way;
  $("ways").replaceChildren(...["Voie scolaire","Apprentissage"].map(w=>{const b=button(w==="Voie scolaire"?"Campus Initial — Voie scolaire":"Campus Alternance — Apprentissage",()=>{way=w;course="";selected="";render();});b.classList.toggle("active",way===w);return b;}));
  $("coursesPanel").hidden=!way;
  const names=[...new Set(classes.filter(c=>c.way===way).map(c=>c.title))];
@@ -27,7 +29,7 @@ function render(){
  const formPanel=$("formPanel");
  if(formPanel){
    formPanel.hidden=!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
-   $("bookingSummary").textContent=formPanel.hidden?"":course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+" — journée entière, horaires communiqués ultérieurement.";
+   $("bookingSummary").textContent=formPanel.hidden?"":course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+" — journée entière, horaires communiqués ultérieurement. Lieu : "+address;
    $("preview").textContent="";
  }
 }
