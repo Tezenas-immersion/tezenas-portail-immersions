@@ -292,6 +292,19 @@ async function showPlanning(token){
    finally{busy=false;cleanup.disabled=false;concurrencyButton.disabled=testIds.length>0;}
  });
  concurrencyBox.append(el("summary","Recette concurrence V0.11"),el("p","Test sur un vrai créneau Initial, sans mail ni convention. Les places doivent être libérées après le test."),field("Formation",concurrencyCourse),field("Date",concurrencyDate),concurrencyButton,cleanup,concurrencyOutput);panel.append(concurrencyBox);
- select.onchange=render;feedback.setAttribute("role","status");const technical=el("details");technical.className="technical";technical.append(el("summary","Outils techniques — recette"));for(const child of Array.from(panel.children))if(child.tagName==="DETAILS")technical.append(child);panel.append(el("h2","Gestion des immersions"),el("p","Inscriptions publiques désactivées — planning de démonstration."),summary,tabs,select,nav,content,editor,feedback,technical);
+ select.onchange=render;feedback.setAttribute("role","status");const ctmBox=el("details"),ctmCapacity=inp("number",""),ctmOutput=el("pre");
+ ctmCapacity.min=1;ctmCapacity.max=30;ctmCapacity.required=true;ctmCapacity.placeholder="Capacité à confirmer";
+ const importCtm=btn("Importer les 37 journées CTM",async()=>{
+   if(busy||!ctmCapacity.reportValidity())return;
+   const capacity=Number(ctmCapacity.value);
+   if(!Number.isInteger(capacity)||capacity<1||capacity>30)return;
+   if(!confirm("Importer les 37 journées Alternance avec "+capacity+" place(s) par formation et par journée ? Les dates existantes ne seront pas modifiées."))return;
+   busy=true;importCtm.disabled=true;ctmOutput.textContent="Import en cours…";
+   try{const results=[];for(const code of ["GPME","NDRC","MCO","CG","PI"]){const d=await call("/admin/import-ctm",{code,capacity});results.push(d);ctmOutput.textContent=JSON.stringify(results,null,2);}await load();render();}
+   catch(e){ctmOutput.textContent+="\nImport interrompu : "+e.message+" — relance possible sans modifier les journées existantes.";}
+   finally{busy=false;importCtm.disabled=false;}
+ });
+ ctmBox.append(el("summary","Import planning CTM — janvier à mars 2027"),el("p","37 journées, 5 parcours. NDRC et PI : un seul créneau journée avec changement de classe matin/après-midi. Le fichier source ne précise pas les capacités."),field("Places par formation et par journée (à confirmer)",ctmCapacity),importCtm,ctmOutput);panel.append(ctmBox);
+const technical=el("details");technical.className="technical";technical.append(el("summary","Outils techniques — recette"));for(const child of Array.from(panel.children))if(child.tagName==="DETAILS")technical.append(child);panel.append(el("h2","Gestion des immersions"),el("p","Inscriptions publiques désactivées — planning de démonstration."),summary,tabs,select,nav,content,editor,feedback,technical);
  try{await load();render();}catch(e){feedback.textContent=e.message;}
 }
