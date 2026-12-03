@@ -61,7 +61,7 @@ export async function fillStoredDocx(input,values,ctm=false){
          original=original.replace(before,after);
        }
      }
-     const xml=cleanLayout(original,ctm).replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
+     const xml=cleanLayout(original,ctm).replace(/CONVENTION\s*[—–-]\s*RECETTE\s*\/\s*NON SIGNÉE/g,"CONVENTION — NON SIGNÉE").replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
      });
@@ -102,11 +102,11 @@ async function readBytes(url,token,stage){
  if(bytes.byteLength===0||bytes.byteLength>10000000)throw Error(stage+"_size");
  return bytes;
 }
-const idOK=id=>typeof id==="string"&&/^TEST-V08-[a-f0-9-]{36}$/.test(id);
-const name=(id,ext)=>"RECETTE-"+id+"."+ext;
+const idOK=id=>typeof id==="string"&&/^IMM-[a-f0-9-]{36}$/.test(id);
+const name=(id,ext)=>id+"."+ext;
 const friendlyName=row=>{
  const clean=(v,n)=>String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9-]+/g,"_").replace(/^_+|_+$/g,"").slice(0,n)||"Inconnu";
- return "RECETTE_Convention_"+(row.Voie==="Apprentissage"?"CTM_":"Initial_")+clean(row.Nom,35).toUpperCase()+"_"+clean(row.Prenom,25)+"_"+clean(String(row.IntituleFormation||"").replace(/^BTS\s+/i,""),35)+"_"+clean(row.DateImmersion,10)+".pdf";
+ return "Convention_"+(row.Voie==="Apprentissage"?"CTM_":"Initial_")+clean(row.Nom,35).toUpperCase()+"_"+clean(row.Prenom,25)+"_"+clean(String(row.IntituleFormation||"").replace(/^BTS\s+/i,""),35)+"_"+clean(row.DateImmersion,10)+".pdf";
 };
 const path=(env,folder,filename)=>base(env)+"/root:/"+folder+"/"+encodeURIComponent(filename)+":/content";
 async function upload(env,token,filename,bytes,contentType){
@@ -116,7 +116,7 @@ async function upload(env,token,filename,bytes,contentType){
 }
 const formatDate=d=>{if(typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error("date_invalid");return d.split("-").reverse().join("/");};
 export async function generateRecipe(env,g,row){
- if(!idOK(row.ReservationID)||!["Voie scolaire","Apprentissage"].includes(row.Voie)||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08")throw Error("recipe_only");
+ if(!idOK(row.ReservationID)||!["Voie scolaire","Apprentissage"].includes(row.Voie)||row.Statut!=="Confirmee"||row.VersionAcceptation!=="V1.0")throw Error("recipe_only");
  const values=Object.fromEntries(keys.filter(k=>!["DateNaissance","DateImmersion","DateRedaction"].includes(k)).map(k=>[k,row[k]]));
  values.DateNaissance=formatDate(row.DateNaissance);values.DateImmersion=formatDate(row.DateImmersion);
  values.DateRedaction=new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Paris",day:"numeric",month:"long",year:"numeric"}).format(new Date());
@@ -130,7 +130,7 @@ export async function generateRecipe(env,g,row){
  return {id:saved.id,filename:friendlyName(row)};
 }
 export async function downloadRecipe(env,g,row){
- if(!idOK(row.ReservationID)||row.VersionAcceptation!=="RECETTE-V08"||!row.ConventionID||!["Recette generee","Recette PDF accepte Graph","Recette PDF envoi incertain","Recette PDF echec"].includes(row.StatutConvention))throw Error("not_generated");
+ if(!idOK(row.ReservationID)||row.VersionAcceptation!=="V1.0"||!row.ConventionID||!["Generee","PDF accepte Graph","PDF envoi incertain","PDF echec"].includes(row.StatutConvention))throw Error("not_generated");
  const pdf=await readBytes(base(env)+"/items/"+encodeURIComponent(row.ConventionID)+"/content",g.token,"download");
  if(new TextDecoder().decode(new Uint8Array(pdf,0,Math.min(5,pdf.byteLength)))!=="%PDF-")throw Error("download_not_pdf");
  return {pdf,filename:friendlyName(row)};
