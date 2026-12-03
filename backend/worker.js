@@ -231,7 +231,7 @@ const handler = {
         }
         if(generate){
           if(cancelled(row))return json({error:"reservation_cancelled"},409);
-          if(row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||!["Voie scolaire","Apprentissage"].includes(row.Voie))return json({error:"recipe_only"},403);
+          if(row.Statut!=="Confirmee"||row.VersionAcceptation!=="V1.0"||!["Voie scolaire","Apprentissage"].includes(row.Voie))return json({error:"recipe_only"},403);
           if(row.ConventionID&&["Generee","PDF accepte Graph","PDF envoi incertain","PDF echec"].includes(row.StatutConvention))return json({status:"ok",already:true,generated:true});
           const saved=await generateRecipe(env,g,row);
           await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Generee"});
@@ -251,7 +251,7 @@ const handler = {
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
       const auth=await authorize(request);if(auth!==200)return json({error:auth===403?"forbidden":"unauthorized"},auth);
       try{const raw=await request.text();if(raw.length>500)return json({error:"invalid_input"},400);let b;try{b=JSON.parse(raw);}catch{return json({error:"invalid_input"},400);}
-        if(typeof b?.id!=="string"||!/^TEST-V08-[a-f0-9-]{36}$/.test(b.id))return json({error:"invalid_input"},400);
+        if(typeof b?.id!=="string"||!/^IMM-[a-f0-9-]{36}$/.test(b.id))return json({error:"invalid_input"},400);
         const g=await businessGraph(env);return json({status:"ok",convention:await recipeConventionPipeline(env,g,b.id)});
       }catch(e){const msg=String(e?.message||"");return json({error:/^(recipe_only|convention_state|attachment_too_large|graph_read|graph_write|conflict|template_[a-z_0-9]+|conversion_[a-z_0-9]+|upload_[a-z_0-9]+|download_[a-z_0-9]+)$/.test(msg)?msg:"pipeline_failed"},502);}
     }
@@ -612,7 +612,7 @@ export class MutationGate {
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm","/admin/rename-ctm","/admin/communication","/admin/cleanup-tests"].includes(url.pathname);
+    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/public/booking","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm","/admin/rename-ctm","/admin/communication","/admin/cleanup-tests"].includes(url.pathname);
     if(request.method==="POST"&&url.pathname==="/diagnostic/graph"&&(url.searchParams.has("importClass")||url.searchParams.has("init")))return new Response(JSON.stringify({error:"bootstrap_disabled"}),{status:403,headers:{"Content-Type":"application/json"}});
     if(write){
       if(!env.MUTATION_GATE)return new Response(JSON.stringify({error:"mutation_gate_unavailable"}),{status:503,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://tezenas-immersion.github.io"}});
