@@ -78,9 +78,9 @@ async function authorize(request){
 }
 
 
-const COMM_DEFAULT={welcome:"",confirmationSubject:"Immers’Tez — Confirmation de votre inscription",confirmationBody:"Bonjour {{prenom}},\n\nNous vous confirmons votre inscription à une journée d’immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\n\nVotre convention vous sera adressée dans un second mail après sa génération. Les horaires précis vous seront communiqués par la vie scolaire.\n\nCordialement,\nL’équipe Immers’Tez",conventionSubject:"Immers’Tez — Votre convention — {{nom}} {{prenom}}",conventionBody:"Bonjour,\n\nVeuillez trouver en pièce jointe la convention d’immersion de {{prenom}} {{nom}}. Merci de la faire signer par votre établissement scolaire et de la rapporter le jour de votre immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\nRéférence : {{reference}}\n\nCordialement,\nL’équipe Immers’Tez"};
+const COMM_DEFAULT={welcome:"",confirmationSubject:"Immers’Tez — Confirmation de votre inscription",confirmationBody:"Bonjour {{prenom}},\n\nNous vous confirmons votre inscription à une journée d’immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nAdresse : {{adresse}}\nTéléphone : {{telephone}}\nDate : {{date}}\n\nVotre convention vous sera adressée dans un second mail après sa génération. Les horaires précis vous seront communiqués par la vie scolaire.\n\nCordialement,\nL’équipe Immers’Tez",conventionSubject:"Immers’Tez — Votre convention — {{nom}} {{prenom}}",conventionBody:"Bonjour,\n\nVeuillez trouver en pièce jointe la convention d’immersion de {{prenom}} {{nom}}. Merci de la faire signer par votre établissement scolaire et de la rapporter le jour de votre immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nAdresse : {{adresse}}\nTéléphone : {{telephone}}\nDate : {{date}}\nRéférence : {{reference}}\n\nCordialement,\nL’équipe Immers’Tez"};
 const commKeys=Object.keys(COMM_DEFAULT);
-const variables=["prenom","nom","formation","campus","date","reference","classe"];
+const variables=["prenom","nom","formation","campus","date","reference","classe","adresse","telephone"];
 function checkComm(v){
  if(!v||typeof v!=="object"||Array.isArray(v))throw Error("communication_invalid");
  const out={};
@@ -114,7 +114,7 @@ async function commRevision(settings){const bytes=new TextEncoder().encode(JSON.
 function mailText(settings,type,row){
  const campus=row.Voie==="Apprentissage"?"Campus Alternance":"Campus Initial";
  const date=String(row.DateImmersion||"").split("-").reverse().join("/");
- const values={prenom:row.Prenom,nom:row.Nom,formation:row.IntituleFormation,campus,date,reference:row.ReservationID,classe:row.FormationID};
+ const values={adresse:row.Voie==="Apprentissage"?"31 boulevard Alfred de Musset, Saint-Étienne":"5 rue Lamartine, 42000 Saint-Étienne",telephone:row.Voie==="Apprentissage"?"04 77 79 14 08":"04 77 92 36 27",prenom:row.Prenom,nom:row.Nom,formation:row.IntituleFormation,campus,date,reference:row.ReservationID,classe:row.FormationID};
  const render=t=>t.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>String(values[k]??""));
  return {subject:"[RECETTE] "+render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:"MESSAGE DE RECETTE — aucune inscription réelle.\n\n"+render(settings[type+"Body"])}};
 }
@@ -122,7 +122,7 @@ function mailText(settings,type,row){
 function allowedRecipeEmail(email){return typeof email==="string"&&email.length<=254&&(/^[a-z0-9.!#$%&'*+/=?^_+-]+@(groupetezenas\.org|tezenas\.org)$/.test(email)||email==="ludovic.lorito@trustteam.fr");}
 async function recipeConventionPipeline(env,g,id){
  let row=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
- if(!row||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||row.Voie!=="Voie scolaire"||!/^TEST-V08-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
+ if(!row||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||!["Voie scolaire","Apprentissage"].includes(row.Voie)||!/^TEST-V08-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
  if(!allowedRecipeEmail(row.Email))throw Error("test_address_not_allowed");
  if(!row.ConventionID){
    const saved=await generateRecipe(env,g,row);
@@ -230,7 +230,7 @@ const handler = {
         }
         if(generate){
           if(cancelled(row))return json({error:"reservation_cancelled"},409);
-          if(row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||row.Voie!=="Voie scolaire")return json({error:"recipe_only"},403);
+          if(row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||!["Voie scolaire","Apprentissage"].includes(row.Voie))return json({error:"recipe_only"},403);
           if(row.ConventionID&&["Recette generee","Recette PDF accepte Graph","Recette PDF envoi incertain","Recette PDF echec"].includes(row.StatutConvention))return json({status:"ok",already:true,generated:true});
           const saved=await generateRecipe(env,g,row);
           await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Recette generee"});
@@ -293,8 +293,8 @@ const handler = {
               mail=graph.status===202?"Accepte Graph":graph.status>=500?"Incertain":"Echec";
             }catch{}
             try{const saved=(await g.read("Reservations",["ReservationID","StatutMail"])).find(x=>x.ReservationID===id);if(saved)await g.patch("Reservations",saved,{StatutMail:mail});else mail="Incertain";}catch{mail="Incertain";}
-            let convention=cls.Voie==="Voie scolaire"?"En attente":"Modele alternance indisponible";
-            if(cls.Voie==="Voie scolaire"){try{convention=await recipeConventionPipeline(env,g,id);}catch{convention="Echec ou etat a verifier dans Reservations";}}
+            let convention="En attente";
+            if(["Voie scolaire","Apprentissage"].includes(cls.Voie)){try{convention=await recipeConventionPipeline(env,g,id);}catch{convention="Echec ou etat a verifier dans Reservations";}}
             return json({status:"ok",saved:true,id,classe:cls.Niveau,mail,convention,remaining:remaining(slot,rows)-1,test:true},201);
           }
         }
@@ -550,7 +550,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.15.1",status:"ok",mode:"demo",reservations:false});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.16.0",status:"ok",mode:"demo",reservations:false});
     return json({error:"not_found"},404);
   }
 };
