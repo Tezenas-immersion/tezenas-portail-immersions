@@ -88,13 +88,13 @@ async function showPlanning(token){
        if(!area.isConnected)return;area.replaceChildren();let revision=d.revision;
        const fields={},specs=[["welcome","Texte libre affiché sous le visuel",4000,5],["confirmationSubject","Objet du mail de confirmation",180,0],["confirmationBody","Contenu du mail de confirmation",4000,9],["conventionSubject","Objet du mail de transmission de la convention",180,0],["conventionBody","Contenu du mail de transmission de la convention",4000,9]];
        const preview=el("div"),status=el("p");status.setAttribute("role","status");preview.className="comm-preview";
-       area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est destiné au service administratif et comporte automatiquement le PDF en pièce jointe."));
+       area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est adressé au candidat ou au parent (adresse du formulaire), après acceptation de la confirmation et génération du PDF."));
        let activeBody=null;
        const vars=el("div");vars.className="toolbar";
        for(const k of ["prenom","nom","formation","campus","date","reference","classe"]){const b=btn("{{"+k+"}}",()=>{const n=activeBody||fields.confirmationBody;if(!n)return;n.setRangeText("{{"+k+"}}",n.selectionStart??n.value.length,n.selectionEnd??n.value.length,"end");n.focus();showPreview();});vars.append(b);}
        const sample={prenom:"Camille",nom:"MARTIN",formation:"BTS Tourisme",campus:"Campus Initial",date:"18/12/2026",reference:"IMM-EXEMPLE",classe:"TOA 1"};
        const resolve=x=>x.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>sample[k]??"{{"+k+"}}");
-       function showPreview(){preview.replaceChildren();for(const [title,subject,body] of [["Confirmation candidat","confirmationSubject","confirmationBody"],["Transmission au service","conventionSubject","conventionBody"]]){preview.append(el("h4",title),el("strong",resolve(fields[subject].value)),el("p",resolve(fields[body].value)));if(body==="conventionBody")preview.append(el("small","Pièce jointe : Convention_MARTIN_Camille_Tourisme_2026-12-18.pdf"));}}
+       function showPreview(){preview.replaceChildren();for(const [title,subject,body] of [["Confirmation candidat","confirmationSubject","confirmationBody"],["Transmission au candidat ou parent","conventionSubject","conventionBody"]]){preview.append(el("h4",title),el("strong",resolve(fields[subject].value)),el("p",resolve(fields[body].value)));if(body==="conventionBody")preview.append(el("small","Pièce jointe : Convention_MARTIN_Camille_Tourisme_2026-12-18.pdf"));}}
        for(const [key,label,max,rows] of specs){
          if(key==="confirmationSubject")area.append(el("h3","Mail de confirmation du rendez-vous"),el("p","Cliquez dans un objet ou un contenu, puis insérez une variable automatique."),vars);
          if(key==="conventionSubject")area.append(el("h3","Mail de transmission de la convention"));
@@ -200,7 +200,7 @@ async function showPlanning(token){
            }catch(e){feedback.textContent=e.message;}finally{busy=false;}});td.append(download);
          }
          if(r.id.startsWith("TEST-V08-")&&r.statut==="Test"&&["En attente","Recette generee","Recette PDF echec"].includes(r.convention)){
-           const send=btn("Traiter la convention de recette",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF de recette uniquement à l’adresse Trustteam autorisée ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
+           const send=btn("Traiter la convention de recette",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF de recette à l’adresse autorisée du candidat fictif, après confirmation ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
              try{const res=await fetch(endpoint+"/admin/convention-send-test",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent=d.convention;render();}
              catch(e){feedback.textContent="Convention : "+e.message;alert(feedback.textContent);}finally{busy=false;send.disabled=false;}
            });td.append(send);
@@ -272,7 +272,7 @@ async function showPlanning(token){
    }catch{bookingOutput.textContent="Résultat incertain. Relancez avec les mêmes paramètres sans actualiser la page.";}
    finally{busy=false;createBooking.disabled=false;}
  });
- bookingBox.append(el("summary","Recette inscription V0.10"),el("p","Candidat fictif imposé par le serveur. Confirmation au destinataire choisi et convention Initial envoyée uniquement à Trustteam. Occupe une place : annulez après le test."),field("Formation",bookingCourse),field("Date",bookingDate),field("Adresse de réception du mail de recette",bookingEmail),createBooking,bookingOutput);panel.append(bookingBox);
+ bookingBox.append(el("summary","Recette inscription V0.10"),el("p","Candidat fictif imposé par le serveur. Confirmation et convention Initial envoyées à la même adresse de recette autorisée. Occupe une place : annulez après le test."),field("Formation",bookingCourse),field("Date",bookingDate),field("Adresse de réception du mail de recette",bookingEmail),createBooking,bookingOutput);panel.append(bookingBox);
  const concurrencyBox=el("details"),concurrencyCourse=el("select"),concurrencyDate=inp("date",""),concurrencyOutput=el("pre");
  let testIds=[];
  const concurrencyButton=btn("Tester les réservations simultanées",async()=>{
