@@ -7,7 +7,7 @@ const alternate=["BTS Comptabilité et Gestion","BTS Professions immobilières",
 const iso=(y,m,d)=>[y,String(m+1).padStart(2,"0"),String(d).padStart(2,"0")].join("-");
 const fmt=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric",timeZone:"UTC"});
 function render(){
- const address=way==="Apprentissage"?"Campus Alternance (CTM) — 31 boulevard Alfred de Musset, Saint-Étienne · 04 77 79 14 08":"Campus Initial — 5 rue Lamartine, 42000 Saint-Étienne · 04 77 92 36 27";
+ const address=way==="Apprentissage"?"Campus Alternance — Centre Tezenas Du Montcel Formation — 31 boulevard Alfred de Musset, Saint-Étienne · 04 77 79 14 08":"Campus Initial — 5 rue Lamartine, 42000 Saint-Étienne · 04 77 92 36 27";
  $("campusAddress").textContent=address;$("campusAddress").hidden=!way;
  $("ways").replaceChildren(...["Voie scolaire","Apprentissage"].map(w=>{const b=button(w==="Voie scolaire"?"Campus Initial — Voie scolaire":"Campus Alternance — Apprentissage",()=>{way=w;course="";selected="";render();});b.classList.toggle("active",way===w);return b;}));
  $("coursesPanel").hidden=!way;
