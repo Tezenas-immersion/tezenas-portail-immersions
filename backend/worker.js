@@ -116,37 +116,37 @@ function mailText(settings,type,row){
  const date=String(row.DateImmersion||"").split("-").reverse().join("/");
  const values={adresse:row.Voie==="Apprentissage"?"31 boulevard Alfred de Musset, Saint-Étienne":"5 rue Lamartine, 42000 Saint-Étienne",telephone:row.Voie==="Apprentissage"?"04 77 79 14 08":"04 77 92 36 27",prenom:row.Prenom,nom:row.Nom,formation:row.IntituleFormation,campus,date,reference:row.ReservationID,classe:row.FormationID};
  const render=t=>t.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>String(values[k]??""));
- return {subject:"[RECETTE] "+render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:"MESSAGE DE RECETTE — aucune inscription réelle.\n\n"+render(settings[type+"Body"])}};
+ return {subject:render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:render(settings[type+"Body"])}};
 }
 
 function allowedRecipeEmail(email){return typeof email==="string"&&email.length<=254&&(/^[a-z0-9.!#$%&'*+/=?^_+-]+@(groupetezenas\.org|tezenas\.org)$/.test(email)||email==="ludovic.lorito@trustteam.fr");}
 async function recipeConventionPipeline(env,g,id){
  let row=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
- if(!row||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||!["Voie scolaire","Apprentissage"].includes(row.Voie)||!/^TEST-V08-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
- if(!allowedRecipeEmail(row.Email))throw Error("test_address_not_allowed");
+ if(!row||row.Statut!=="Confirmee"||row.VersionAcceptation!=="V1.0"||!["Voie scolaire","Apprentissage"].includes(row.Voie)||!/^IMM-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
+ if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.Email))throw Error("invalid_email");
  if(!row.ConventionID){
    const saved=await generateRecipe(env,g,row);
-   await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Recette generee"});
+   await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Generee"});
    row=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
  }
  if(!row)throw Error("graph_read");
- if(["Recette PDF accepte Graph","Recette PDF envoi incertain"].includes(row.StatutConvention))return row.StatutConvention;
+ if(["PDF accepte Graph","PDF envoi incertain"].includes(row.StatutConvention))return row.StatutConvention;
  if(row.StatutMail!=="Accepte Graph")return "Convention generee — confirmation non acceptee";
- if(!["Recette generee","Recette PDF echec"].includes(row.StatutConvention))throw Error("convention_state");
- const {pdf,filename}=await downloadRecipe(env,g,{...row,StatutConvention:"Recette generee"});
+ if(!["Generee","PDF echec"].includes(row.StatutConvention))throw Error("convention_state");
+ const {pdf,filename}=await downloadRecipe(env,g,{...row,StatutConvention:"Generee"});
  if(pdf.byteLength>2500000)throw Error("attachment_too_large");
  let binary="";const bytes=new Uint8Array(pdf);
  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
  const contentBytes=btoa(binary);
  const settings=await getComm(env,g);
  // Persist an uncertain state BEFORE sending; never auto-retry an ambiguous submission.
- await g.patch("Reservations",row,{StatutConvention:"Recette PDF envoi incertain"});
- let status="Recette PDF envoi incertain";
+ await g.patch("Reservations",row,{StatutConvention:"PDF envoi incertain"});
+ let status="PDF envoi incertain";
  try{
    const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:row.Email}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
-   status=response.status===202?"Recette PDF accepte Graph":[400,401,403,404,413,415,429].includes(response.status)?"Recette PDF echec":"Recette PDF envoi incertain";
+   status=response.status===202?"PDF accepte Graph":[400,401,403,404,413,415,429].includes(response.status)?"PDF echec":"PDF envoi incertain";
  }catch{}
- if(status!=="Recette PDF envoi incertain"){
+ if(status!=="PDF envoi incertain"){
    const current=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
    if(!current)throw Error("graph_read");
    await g.patch("Reservations",current,{StatutConvention:status});
@@ -165,6 +165,7 @@ const handler = {
       headers.set("Access-Control-Allow-Headers","Authorization, Content-Type");
     }
     const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
+    if(["/admin/mail-test","/admin/booking-create","/admin/booking-preview","/admin/import-ctm","/admin/rename-ctm","/diagnostic/graph"].includes(url.pathname))return json({error:"disabled"},404);
     if(url.pathname==="/public/communication"||url.pathname==="/admin/communication"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       const admin=url.pathname.startsWith("/admin/");
@@ -209,7 +210,7 @@ const handler = {
         const limit=cutoff();
         const active=classes.filter(c=>c.Actif===true&&["Voie scolaire","Apprentissage"].includes(c.Voie));
         const allowed=new Set(active.map(c=>c.FormationID));
-        return json({status:"ok",reservations:false,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
+        return json({status:"ok",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY,siteKey:env.PUBLIC_BOOKING_ENABLED==="true"?env.TURNSTILE_SITE_KEY||null:null,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
       }catch{return json({error:"planning_unavailable"},502);}
     }
     if(["/admin/candidate","/admin/convention-generate","/admin/convention-download"].includes(url.pathname)){
@@ -231,9 +232,9 @@ const handler = {
         if(generate){
           if(cancelled(row))return json({error:"reservation_cancelled"},409);
           if(row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||!["Voie scolaire","Apprentissage"].includes(row.Voie))return json({error:"recipe_only"},403);
-          if(row.ConventionID&&["Recette generee","Recette PDF accepte Graph","Recette PDF envoi incertain","Recette PDF echec"].includes(row.StatutConvention))return json({status:"ok",already:true,generated:true});
+          if(row.ConventionID&&["Generee","PDF accepte Graph","PDF envoi incertain","PDF echec"].includes(row.StatutConvention))return json({status:"ok",already:true,generated:true});
           const saved=await generateRecipe(env,g,row);
-          await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Recette generee"});
+          await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Generee"});
           return json({status:"ok",generated:true,filename:saved.filename,mailSent:false});
         }
         const {pdf,filename}=await downloadRecipe(env,g,row);
@@ -254,23 +255,27 @@ const handler = {
         const g=await businessGraph(env);return json({status:"ok",convention:await recipeConventionPipeline(env,g,b.id)});
       }catch(e){const msg=String(e?.message||"");return json({error:/^(recipe_only|convention_state|attachment_too_large|graph_read|graph_write|conflict|template_[a-z_0-9]+|conversion_[a-z_0-9]+|upload_[a-z_0-9]+|download_[a-z_0-9]+)$/.test(msg)?msg:"pipeline_failed"},502);}
     }
-    if(url.pathname === "/admin/booking-create"){
+    if(url.pathname === "/public/booking"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
-      const auth=await authorize(request);if(auth!==200)return json({error:auth===403?"forbidden":"unauthorized"},auth);
+      if(env.PUBLIC_BOOKING_ENABLED!=="true"||!env.TURNSTILE_SECRET_KEY||!env.TURNSTILE_SITE_KEY)return json({error:"registration_closed"},503);
       try{
         const raw=await request.text();if(raw.length>12000)return json({error:"invalid_input"},400);
         let b;try{b=JSON.parse(raw);}catch{return json({error:"invalid_input"},400);}
-        if(!b||typeof b.requestId!=="string"||!/^v08-[a-f0-9]{32}$/.test(b.requestId)||typeof b.title!=="string"||!["Voie scolaire","Apprentissage"].includes(b.way)||typeof b.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(b.date))return json({error:"invalid_input"},400);
-        const capacityTest=b.capacityTest===true;
-        const email=capacityTest?"recette@example.invalid":typeof b.email==="string"?b.email.trim().toLowerCase():"";
-        if(!capacityTest&&(!allowedRecipeEmail(email)))return json({error:"test_address_not_allowed"},400);
-        const candidate=validateCandidate({Nom:capacityTest?"RECETTE CONCURRENCE":"RECETTE V08",Prenom:"Candidat fictif",Email:email,Telephone:"0600000000",Etablissement:"LYCEE FICTIF",Civilite:"Madame",DateNaissance:"2009-01-01",VilleResidence:"VILLE FICTIVE",CodePostalResidence:"42000",Terminale:"Générale",SpecialitesBac:"Test",AdresseEtablissement:"Adresse fictive",EmailEtablissement:"lycee@example.invalid",TelephoneEtablissement:"0400000000",CiviliteChef:"Monsieur",ChefEtablissement:"CHEF FICTIF",Acceptation:true});
+        if(!b||typeof b.requestId!=="string"||!/^imm-[a-f0-9]{32}$/.test(b.requestId)||typeof b.title!=="string"||!["Voie scolaire","Apprentissage"].includes(b.way)||typeof b.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(b.date))return json({error:"invalid_input"},400);
+        const candidate=validateCandidate(b.candidate);
+        const email=candidate?.Email;
+        if(!candidate||typeof b.turnstileToken!=="string"||b.turnstileToken.length>2048)return json({error:"invalid_input"},400);
+        const verification=await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify",{method:"POST",body:new URLSearchParams({secret:env.TURNSTILE_SECRET_KEY,response:b.turnstileToken})});
+        const checked=await verification.json();
+        if(!verification.ok||checked.success!==true||checked.hostname!=="tezenas-immersion.github.io"||checked.action!=="immersion_booking")return json({error:"verification_failed"},403);
         if(!candidate)return json({error:"invalid_input"},400);
         const g=await businessGraph(env);
         const rows=await g.read("Reservations",bookingFields);
         const prior=rows.find(r=>r.DemandeUnique===b.requestId);
-        if(prior)return json({status:"ok",saved:true,replayed:true,id:prior.ReservationID,classe:prior.FormationID,mail:prior.StatutMail,statut:prior.Statut});
+        if(prior){if(prior.Email!==email||prior.Nom!==candidate.Nom||prior.Prenom!==candidate.Prenom||prior.DateImmersion!==b.date||prior.IntituleFormation!==b.title||prior.Voie!==b.way)return json({error:"conflict"},409);return json({status:"ok",saved:true,replayed:true});}
+        if(rows.some(r=>!cancelled(r)&&r.VersionAcceptation==="V1.0"&&String(r.Email).toLowerCase()===email.toLowerCase()&&r.DateImmersion===b.date&&String(r.Nom).toLowerCase()===candidate.Nom.toLowerCase()&&String(r.Prenom).toLowerCase()===candidate.Prenom.toLowerCase()))return json({error:"duplicate_booking"},409);
+        if(rows.filter(r=>r.VersionAcceptation==="V1.0"&&String(r.Email).toLowerCase()===email.toLowerCase()&&Date.parse(r.DateReservation)>Date.now()-86400000).length>=5)return json({error:"rate_limit"},429);
         if(b.date<=cutoff())return json({error:"deadline"},409);
         const [classes,slots]=await Promise.all([g.read("Formations",classFields),g.read("Disponibilites",slotFields)]);
         const eligible=classes.filter(c=>c.Actif===true&&c.Voie===b.way&&c.Intitule===b.title);
@@ -282,10 +287,9 @@ const handler = {
           const cls=eligible.find(c=>c.FormationID===slot.FormationID);
           for(let i=1;i<=slot.Capacite;i++){
             const place=slot.DisponibiliteID+"#"+i;if(used.has(place))continue;
-            const id="TEST-V08-"+crypto.randomUUID(),now=new Date().toISOString();
-            try{await g.add("Reservations",{...candidate,Title:id,ReservationID:id,DisponibiliteID:slot.DisponibiliteID,FormationID:cls.FormationID,AnneeID:slot.AnneeID,IntituleFormation:cls.Intitule,Voie:cls.Voie,DateImmersion:slot.DateImmersion,Statut:"Test",StatutConvention:capacityTest?"Non applicable":"En attente",StatutMail:capacityTest?"Non applicable":"En attente",DateReservation:now,DateAcceptation:now,VersionAcceptation:capacityTest?"RECETTE-CONCURRENCY":"RECETTE-V08",PlaceUnique:place,DemandeUnique:b.requestId});}
+            const id="IMM-"+crypto.randomUUID(),now=new Date().toISOString();
+            try{await g.add("Reservations",{...candidate,Title:id,ReservationID:id,DisponibiliteID:slot.DisponibiliteID,FormationID:cls.FormationID,AnneeID:slot.AnneeID,IntituleFormation:cls.Intitule,Voie:cls.Voie,DateImmersion:slot.DateImmersion,Statut:"Confirmee",StatutConvention:"En attente",StatutMail:"Incertain",DateReservation:now,DateAcceptation:now,VersionAcceptation:"V1.0",PlaceUnique:place,DemandeUnique:b.requestId});}
             catch{return json({error:"write_uncertain",requestId:b.requestId},502);}
-            if(capacityTest)return json({status:"ok",saved:true,id,classe:cls.Niveau,remaining:remaining(slot,rows)-1,test:true,capacityTest:true},201);
             let mail="Incertain";
             try{
               const settings=await getComm(env,g);
@@ -295,11 +299,33 @@ const handler = {
             try{const saved=(await g.read("Reservations",["ReservationID","StatutMail"])).find(x=>x.ReservationID===id);if(saved)await g.patch("Reservations",saved,{StatutMail:mail});else mail="Incertain";}catch{mail="Incertain";}
             let convention="En attente";
             if(["Voie scolaire","Apprentissage"].includes(cls.Voie)){try{convention=await recipeConventionPipeline(env,g,id);}catch{convention="Echec ou etat a verifier dans Reservations";}}
-            return json({status:"ok",saved:true,id,classe:cls.Niveau,mail,convention,remaining:remaining(slot,rows)-1,test:true},201);
+            return json({status:"ok",saved:true},201);
           }
         }
         return json({error:"full_or_closed"},409);
       }catch{return json({error:"operation_failed"},502);}
+    }
+    if(url.pathname==="/admin/cleanup-tests"){
+      if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
+      if(request.method!=="POST")return json({error:"method_not_allowed"},405);
+      const auth=await authorize(request);if(auth!==200)return json({error:"forbidden"},auth);
+      try{
+        const g=await businessGraph(env),rows=await g.read("Reservations",bookingFields);
+        const tests=rows.filter(r=>/^TEST-V08-[a-f0-9-]{36}$/.test(r.ReservationID)&&["RECETTE-V08","RECETTE-CONCURRENCY"].includes(r.VersionAcceptation)||isRecipe(r)&&/^TEST-[a-f0-9-]{36}$/.test(r.ReservationID));
+        const b=await request.json();if(b.confirm!==true)return json({status:"ok",count:tests.length});
+        let removed=0,files=0;
+        for(const row of tests){
+          if(/^TEST-V08-[a-f0-9-]{36}$/.test(row.ReservationID)){
+            for(const ext of ["docx","pdf"]){
+              const p="https://graph.microsoft.com/v1.0/sites/"+encodeURIComponent(env.SP_SITE_ID)+"/drive/root:/Conventions/"+encodeURIComponent("RECETTE-"+row.ReservationID+"."+ext);
+              const del=await fetch(p,{method:"DELETE",headers:{Authorization:"Bearer "+g.token}});
+              if(del.ok)files++;else if(del.status!==404)throw Error("cleanup_file");
+            }
+          }
+          await g.remove("Reservations",row);removed++;
+        }
+        return json({status:"ok",removed,files});
+      }catch{return json({error:"cleanup_failed"},502);}
     }
     if(url.pathname === "/admin/reservations" || url.pathname === "/admin/reservation-change" || url.pathname === "/admin/booking-preview"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
@@ -570,7 +596,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.16.2",status:"ok",mode:"demo",reservations:false});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"1.0.0",status:"ok",mode:"production-ready",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY});
     return json({error:"not_found"},404);
   }
 };
@@ -586,7 +612,7 @@ export class MutationGate {
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm","/admin/rename-ctm","/admin/communication"].includes(url.pathname);
+    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm","/admin/rename-ctm","/admin/communication","/admin/cleanup-tests"].includes(url.pathname);
     if(request.method==="POST"&&url.pathname==="/diagnostic/graph"&&(url.searchParams.has("importClass")||url.searchParams.has("init")))return new Response(JSON.stringify({error:"bootstrap_disabled"}),{status:403,headers:{"Content-Type":"application/json"}});
     if(write){
       if(!env.MUTATION_GATE)return new Response(JSON.stringify({error:"mutation_gate_unavailable"}),{status:503,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://tezenas-immersion.github.io"}});
