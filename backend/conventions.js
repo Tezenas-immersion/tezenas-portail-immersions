@@ -18,7 +18,10 @@ export async function fillStoredDocx(input,values){
    if(flags!==0||method!==0||plain!==size||p+30+nl+xl+size>bytes.length)throw Error("template_zip");
    const name=bytes.slice(p+30,p+30+nl),start=p+30+nl+xl;let data=bytes.slice(start,start+size),checksum=crc;
    if(dec.decode(name)==="word/document.xml"){
-     const original=dec.decode(data),seen=new Set();
+     const source=dec.decode(data),seen=new Set();
+     const oldRepresentative="Jérôme LEVET";
+     if(source.split(oldRepresentative).length!==2)throw Error("template_fields");
+     const original=source.replace(oldRepresentative,"Yoann QUITAUD");
      const xml=original.replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
