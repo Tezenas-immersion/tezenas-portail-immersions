@@ -8,6 +8,35 @@ function crc32(data){let c=0xffffffff;for(const byte of data)c=(c>>>8)^table[(c^
 const buffer=n=>{const a=new Uint8Array(n);return [a,new DataView(a.buffer)];};
 function concat(parts){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
 const CTM_HASH="12f5c97495086db71b127243b5b287b3be6235302813f7ce134c59bcd6908d6f";
+// Reflow the verified templates without changing stored model bytes.
+function cleanLayout(xml,ctm){
+ const pRe=/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;
+ const textOf=p=>Array.from(p.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g),m=>m[1]).join("");
+ const run=(t,bold=false)=>'<w:r><w:rPr>'+(bold?'<w:b/><w:bCs/>':'')+'<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">'+t+'</w:t></w:r>';
+ const para=(runs,after=0)=>'<w:p><w:pPr><w:pStyle w:val="Corpsdetexte"/><w:spacing w:before="0" w:after="'+after+'" w:line="260" w:lineRule="auto"/><w:ind w:left="0" w:right="0" w:firstLine="0"/><w:jc w:val="left"/></w:pPr>'+runs+'</w:p>';
+ const field=(label,key)=>para(run(label+" : ",true)+run("[["+key+"]]"));
+ let counts={civil:0,nom:0,prenom:0,date:0,sign:0,head:0,rep:0};
+ const place=ctm?"Centre Tezenas Du Montcel Formation":"lycée Tezenas du Montcel";
+ const rep=ctm?"Christelle VALLA, directrice d’établissement":"Yoann QUITAUD, directeur d’établissement";
+ const out=xml.replace(pRe,p=>{
+   const t=textOf(p);
+   if(t.includes("[[Civilite]]")){counts.civil++;return field("Civilité","Civilite");}
+   if(t.includes("[[Nom]]")){counts.nom++;return field("Nom","Nom");}
+   if(t.includes("[[Prenom]]")){counts.prenom++;return field("Prénom","Prenom");}
+   if(t.includes("[[DateRedaction]]")){counts.date++;return para(run("Fait à Saint-Étienne, le ",true)+run("[[DateRedaction]]",true),160);}
+   if(t.startsWith("Le chef d’établissement du ")&&t.includes("Le proviseur/")){counts.sign++;return ""; }
+   if(t.startsWith("Pascal PUGNET")&&t.includes("cheffe")){counts.head++;return "";}
+   if(t.startsWith("Pour Ordre,")&&t.includes(rep)){
+      counts.rep++;
+      const cell=(lines)=>'<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+lines.map((l,i)=>para(run(l,i===0),i===lines.length-1?900:0)).join("")+'</w:tc>';
+      return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+cell(["Le chef d’établissement","du "+place,"Pascal PUGNET","Pour Ordre, "+rep])+cell(["Le proviseur / la proviseure du lycée","Le chef / La cheffe d’établissement"])+'</w:tr></w:tbl>';
+   }
+   return p;
+ });
+ if(Object.values(counts).some(n=>n!==1))throw Error("template_fields");
+ return out;
+}
+
 export async function fillStoredDocx(input,values,ctm=false){
  const bytes=new Uint8Array(input);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
@@ -32,7 +61,7 @@ export async function fillStoredDocx(input,values,ctm=false){
          original=original.replace(before,after);
        }
      }
-     const xml=original.replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
+     const xml=cleanLayout(original,ctm).replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
      });
