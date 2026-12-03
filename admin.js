@@ -334,7 +334,14 @@ async function showPlanning(token){
    catch(e){ctmOutput.textContent+="\nImport interrompu : "+e.message+" — relance possible sans modifier les journées existantes.";}
    finally{busy=false;importCtm.disabled=false;}
  });
- ctmBox.append(el("summary","Import planning CTM — janvier à mars 2027"),el("p","37 journées, 5 parcours. NDRC et PI : un seul créneau journée avec changement de classe matin/après-midi. Le fichier source ne précise pas les capacités."),field("Places par formation et par journée (à confirmer)",ctmCapacity),importCtm,ctmOutput);panel.append(ctmBox);
+ const renameCtm=btn("Simplifier les libellés CTM (ALT)",async()=>{
+   if(busy||!confirm("Renommer les cinq parcours CTM sans modifier les dates, capacités ou réservations ?"))return;
+   busy=true;renameCtm.disabled=true;ctmOutput.textContent="Renommage…";
+   try{const d=await call("/admin/rename-ctm",{});ctmOutput.textContent=JSON.stringify(d,null,2);await load();render();}
+   catch(e){ctmOutput.textContent="Renommage : "+e.message+" — relance possible.";}
+   finally{busy=false;renameCtm.disabled=false;}
+ });
+ ctmBox.append(el("summary","Import planning CTM — janvier à mars 2027"),el("p","37 journées, 5 parcours ALT. La répartition pédagogique des élèves est gérée en interne par le CTM."),field("Places par formation et par journée (à confirmer)",ctmCapacity),importCtm,renameCtm,ctmOutput);panel.append(ctmBox);
 const technical=el("details");technical.className="technical";technical.append(el("summary","Outils techniques — recette"));for(const child of Array.from(panel.children))if(child.tagName==="DETAILS")technical.append(child);panel.append(el("h2","Gestion des immersions"),el("p","Inscriptions publiques désactivées — planning de démonstration."),summary,tabs,select,nav,content,editor,feedback,technical);
  try{await load();render();}catch(e){feedback.textContent=e.message;}
 }
