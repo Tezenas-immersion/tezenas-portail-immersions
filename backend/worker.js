@@ -144,9 +144,9 @@ const handler = {
         const g=await businessGraph(env);
         const [classes,slots,rows]=await Promise.all([g.read("Formations",classFields),g.read("Disponibilites",slotFields),g.read("Reservations",["DisponibiliteID","Statut"])]);
         const limit=cutoff();
-        const active=classes.filter(c=>c.Actif===true&&c.Voie==="Voie scolaire");
+        const active=classes.filter(c=>c.Actif===true&&["Voie scolaire","Apprentissage"].includes(c.Voie));
         const allowed=new Set(active.map(c=>c.FormationID));
-        return json({status:"ok",reservations:false,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
+        return json({status:"ok",reservations:false,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
       }catch{return json({error:"planning_unavailable"},502);}
     }
     if(["/admin/candidate","/admin/convention-generate","/admin/convention-download"].includes(url.pathname)){
@@ -277,6 +277,33 @@ const handler = {
         const slot=choices[0],cls=eligible.find(c=>c.FormationID===slot.FormationID);
         return json({status:"ok",preview:true,saved:false,classe:cls.Niveau,formation:cls.Intitule,date:slot.DateImmersion,remaining:remaining(slot,rows)});
       }catch(e){return json({error:e?.message==="conflict"?"conflict":"operation_failed"},e?.message==="conflict"?409:502);}
+    }
+    if(url.pathname === "/admin/import-ctm"){
+      if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
+      if(request.method!=="POST")return json({error:"method_not_allowed"},405);
+      const auth=await authorize(request);if(auth!==200)return json({error:auth===403?"forbidden":"unauthorized"},auth);
+      try{
+        const b=await request.json();
+        if(!b||!Number.isInteger(b.capacity)||b.capacity<1||b.capacity>30||typeof b.code!=="string")return json({error:"invalid_input"},400);
+        const seed=[["GPME","1 GPME","BTS GPME",["01-11","02-01","02-08","02-15","03-01","03-15","03-22"]],["NDRC","2 NDRC (matin) / 1 NDRC (après-midi)","BTS NDRC",["01-11","02-01","02-08","02-15","03-01","03-15","03-22"]],["MCO","1 MCO","BTS MCO",["01-12","01-26","02-02","02-09","02-16","03-09","03-16"]],["CG","1 CG","BTS Comptabilité et Gestion",["01-15","01-29","02-05","02-12","02-19","03-05","03-12","03-19"]],["PI","1 PI (matin) / 2 PI (après-midi)","BTS Professions immobilières",["01-15","01-29","02-05","02-12","02-19","03-05","03-12","03-19"]]];
+        const entry=seed.find(x=>x[0]===b.code);if(!entry)return json({error:"invalid_input"},400);
+        const [code,label,title,dates]=entry,id="ALT-"+code;
+        const g=await businessGraph(env);
+        const classes=await g.read("Formations",classFields),slots=await g.read("Disponibilites",slotFields);
+        const existing=classes.filter(c=>c.FormationID===id);
+        if(existing.length>1||existing.some(c=>c.Voie!=="Apprentissage"||c.Intitule!==title||c.Niveau!==label)||classes.some(c=>c.FormationID!==id&&c.Voie==="Apprentissage"&&c.Intitule===title))return json({error:"duplicate_class"},409);
+        if(!existing.length)await g.add("Formations",{Title:label,FormationID:id,Niveau:label,Intitule:title,Voie:"Apprentissage",Actif:true,Ordre:20+seed.indexOf(entry)});
+        let created=0,skipped=0;
+        for(const md of dates){
+          const date="2027-"+md;
+          const matches=slots.filter(x=>x.FormationID===id&&x.DateImmersion===date);
+          if(matches.length>1)return json({error:"duplicate_slot",created,skipped},409);
+          if(matches.length){skipped++;continue;}
+          await g.add("Disponibilites",{Title:label+" "+date,DisponibiliteID:"2026-2027-"+id+"-"+date,FormationID:id,AnneeID:"2026-2027",DateImmersion:date,Capacite:b.capacity,Ouvert:true});
+          created++;
+        }
+        return json({status:"ok",code,created,skipped});
+      }catch{return json({error:"ctm_import_failed"},502);}
     }
     if(url.pathname === "/admin/change") {
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
@@ -459,7 +486,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.12.0",status:"ok",mode:"demo",reservations:false});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.14.0",status:"ok",mode:"demo",reservations:false});
     return json({error:"not_found"},404);
   }
 };
@@ -475,7 +502,7 @@ export class MutationGate {
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test"].includes(url.pathname);
+    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm"].includes(url.pathname);
     if(request.method==="POST"&&url.pathname==="/diagnostic/graph"&&(url.searchParams.has("importClass")||url.searchParams.has("init")))return new Response(JSON.stringify({error:"bootstrap_disabled"}),{status:403,headers:{"Content-Type":"application/json"}});
     if(write){
       if(!env.MUTATION_GATE)return new Response(JSON.stringify({error:"mutation_gate_unavailable"}),{status:503,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://tezenas-immersion.github.io"}});
