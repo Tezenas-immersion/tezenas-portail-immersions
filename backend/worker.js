@@ -111,6 +111,10 @@ async function saveComm(env,g,v){
  if(!r.ok)throw Error("communication_write");return settings;
 }
 async function commRevision(settings){const bytes=new TextEncoder().encode(JSON.stringify(settings));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");}
+function staffCopies(way){
+ const addresses=way==="Apprentissage"?["c.valla@groupetezenas.org"]:["y.quitaud@tezenas.org","secretariatbts@tezenas.org","educbts@groupetezenas.org"];
+ return addresses.map(address=>({emailAddress:{address}}));
+}
 function mailText(settings,type,row){
  const campus=row.Voie==="Apprentissage"?"Campus Alternance":"Campus Initial";
  const date=String(row.DateImmersion||"").split("-").reverse().join("/");
@@ -143,7 +147,7 @@ async function recipeConventionPipeline(env,g,id){
  await g.patch("Reservations",row,{StatutConvention:"PDF envoi incertain"});
  let status="PDF envoi incertain";
  try{
-   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:row.Email}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
+   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:row.Email}}],bccRecipients:staffCopies(row.Voie),attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
    status=response.status===202?"PDF accepte Graph":[400,401,403,404,413,415,429].includes(response.status)?"PDF echec":"PDF envoi incertain";
  }catch{}
  if(status!=="PDF envoi incertain"){
@@ -293,7 +297,7 @@ const handler = {
             let mail="Incertain";
             try{
               const settings=await getComm(env,g);
-              const graph=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"confirmation",{...candidate,IntituleFormation:cls.Intitule,Voie:cls.Voie,DateImmersion:slot.DateImmersion,ReservationID:id,FormationID:cls.Niveau}),toRecipients:[{emailAddress:{address:email}}]},saveToSentItems:true})});
+              const graph=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"confirmation",{...candidate,IntituleFormation:cls.Intitule,Voie:cls.Voie,DateImmersion:slot.DateImmersion,ReservationID:id,FormationID:cls.Niveau}),toRecipients:[{emailAddress:{address:email}}],bccRecipients:staffCopies(cls.Voie)},saveToSentItems:true})});
               mail=graph.status===202?"Accepte Graph":graph.status>=500?"Incertain":"Echec";
             }catch{}
             try{const saved=(await g.read("Reservations",["ReservationID","StatutMail"])).find(x=>x.ReservationID===id);if(saved)await g.patch("Reservations",saved,{StatutMail:mail});else mail="Incertain";}catch{mail="Incertain";}
