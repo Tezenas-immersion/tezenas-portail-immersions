@@ -64,3 +64,5 @@ if(form){
  });
  $("formFields").disabled=false;
 }
+
+(async()=>{try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/communication",{cache:"no-store"});if(!r.ok)return;const d=await r.json();if(typeof d.welcome==="string"&&d.welcome.trim()){$("welcomeText").textContent=d.welcome;$("welcomePanel").hidden=false;}}catch{}})();
