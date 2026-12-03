@@ -77,6 +77,48 @@ async function authorize(request){
   }
 }
 
+
+const COMM_DEFAULT={welcome:"",confirmationSubject:"Immers’Tez — Confirmation de votre inscription",confirmationBody:"Bonjour {{prenom}},\n\nNous vous confirmons votre inscription à une journée d’immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\n\nLes horaires et votre convention vous seront communiqués quelques jours avant votre venue.\n\nCordialement,\nL’équipe Immers’Tez",conventionSubject:"Immers’Tez — Nouvelle convention — {{nom}} {{prenom}}",conventionBody:"Bonjour,\n\nVeuillez trouver en pièce jointe la convention d’immersion de {{prenom}} {{nom}}.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\nRéférence : {{reference}}\n\nCordialement,\nL’équipe Immers’Tez"};
+const commKeys=Object.keys(COMM_DEFAULT);
+const variables=["prenom","nom","formation","campus","date","reference","classe"];
+function checkComm(v){
+ if(!v||typeof v!=="object"||Array.isArray(v))throw Error("communication_invalid");
+ const out={};
+ for(const k of commKeys){
+   const x=v[k],subject=k.endsWith("Subject");
+   if(typeof x!=="string"||x.length>(subject?180:4000)||(!["welcome"].includes(k)&&!x.trim())||(subject&&/[\r\n]/.test(x)))throw Error("communication_invalid");
+   if(k!=="welcome"&&[...x.matchAll(/\{\{([^{}]+)\}\}/g)].some(m=>!variables.includes(m[1])))throw Error("communication_variable");
+   out[k]=x;
+ }
+ return out;
+}
+const commPath=env=>"https://graph.microsoft.com/v1.0/sites/"+encodeURIComponent(env.SP_SITE_ID)+"/drive/root:/Modeles/Communication-ImmersTez.json:/content";
+async function getComm(env,g){
+ let r=await fetch(commPath(env),{headers:{Authorization:"Bearer "+g.token},redirect:"manual"});
+ if(r.status===404)return {...COMM_DEFAULT};
+ for(let i=0;[301,302,303,307,308].includes(r.status);i++){
+   const loc=r.headers.get("Location");if(!loc||i>=5)throw Error("communication_read");
+   const u=new URL(loc);if(u.protocol!=="https:"||u.username||u.password)throw Error("communication_read");
+   r=await fetch(u.toString(),{redirect:"manual"});
+ }
+ if(!r.ok)throw Error("communication_read");
+ const raw=await r.text();if(raw.length>25000)throw Error("communication_read");
+ return checkComm(JSON.parse(raw));
+}
+async function saveComm(env,g,v){
+ const settings=checkComm(v);
+ const r=await fetch(commPath(env),{method:"PUT",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify(settings),redirect:"manual"});
+ if(!r.ok)throw Error("communication_write");return settings;
+}
+async function commRevision(settings){const bytes=new TextEncoder().encode(JSON.stringify(settings));return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");}
+function mailText(settings,type,row){
+ const campus=row.Voie==="Apprentissage"?"Campus Alternance":"Campus Initial";
+ const date=String(row.DateImmersion||"").split("-").reverse().join("/");
+ const values={prenom:row.Prenom,nom:row.Nom,formation:row.IntituleFormation,campus,date,reference:row.ReservationID,classe:row.FormationID};
+ const render=t=>t.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>String(values[k]??""));
+ return {subject:"[RECETTE] "+render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:"MESSAGE DE RECETTE — aucune inscription réelle.\n\n"+render(settings[type+"Body"])}};
+}
+
 async function recipeConventionPipeline(env,g,id){
  let row=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
  if(!row||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||row.Voie!=="Voie scolaire"||!/^TEST-V08-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
@@ -93,11 +135,12 @@ async function recipeConventionPipeline(env,g,id){
  let binary="";const bytes=new Uint8Array(pdf);
  for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
  const contentBytes=btoa(binary);
+ const settings=await getComm(env,g);
  // Persist an uncertain state BEFORE sending; never auto-retry an ambiguous submission.
  await g.patch("Reservations",row,{StatutConvention:"Recette PDF envoi incertain"});
  let status="Recette PDF envoi incertain";
  try{
-   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{subject:"[RECETTE] Immers’Tez — convention Campus Initial",body:{contentType:"Text",content:"Bonjour,\n\nVoici la convention NON SIGNÉE d’une immersion fictive.\nFormation : "+row.IntituleFormation+"\nDate : "+row.DateImmersion+"\nRéférence : "+id+"\n\nSimulation de l’envoi à la vie scolaire. Aucun destinataire réel du service n’est sollicité.\n\nL’équipe Immers’Tez"},toRecipients:[{emailAddress:{address:"ludovic.lorito@trustteam.fr"}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
+   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:"ludovic.lorito@trustteam.fr"}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
    status=response.status===202?"Recette PDF accepte Graph":[400,401,403,404,413,415,429].includes(response.status)?"Recette PDF echec":"Recette PDF envoi incertain";
  }catch{}
  if(status!=="Recette PDF envoi incertain"){
@@ -119,6 +162,23 @@ const handler = {
       headers.set("Access-Control-Allow-Headers","Authorization, Content-Type");
     }
     const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers});
+    if(url.pathname==="/public/communication"||url.pathname==="/admin/communication"){
+      if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
+      const admin=url.pathname.startsWith("/admin/");
+      if(admin){const auth=await authorize(request);if(auth!==200)return json({error:auth===403?"forbidden":"unauthorized"},auth);}
+      if(request.method!=="GET"&&!(admin&&request.method==="POST"))return json({error:"method_not_allowed"},405);
+      try{
+        const g=await businessGraph(env);
+        let settings=await getComm(env,g);
+        if(request.method==="POST"){
+          const raw=await request.text();if(raw.length>25000)return json({error:"communication_invalid"},400);
+          let b;try{b=JSON.parse(raw);}catch{return json({error:"communication_invalid"},400);}
+          if(b?.revision!==await commRevision(settings))return json({error:"conflict"},409);
+          settings=await saveComm(env,g,b.settings);
+        }
+        return json(admin?{status:"ok",settings,revision:await commRevision(settings)}:{status:"ok",welcome:settings.welcome});
+      }catch(e){const error=String(e?.message||"");return json({error:["communication_invalid","communication_variable","communication_read","communication_write"].includes(error)?error:"communication_failed"},["communication_invalid","communication_variable"].includes(error)?400:502);}
+    }
     if(url.pathname === "/admin/mail-test"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
@@ -225,7 +285,8 @@ const handler = {
             if(capacityTest)return json({status:"ok",saved:true,id,classe:cls.Niveau,remaining:remaining(slot,rows)-1,test:true,capacityTest:true},201);
             let mail="Incertain";
             try{
-              const graph=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{subject:"[RECETTE] Immers’Tez — confirmation de réservation",body:{contentType:"Text",content:"Bonjour,\n\nVotre réservation FICTIVE a été enregistrée pour tester Immers’Tez.\nFormation : "+cls.Intitule+"\nDate : "+slot.DateImmersion+"\nRéférence : "+id+"\n\nAucune inscription réelle n’est créée. La convention de recette est traitée séparément.\n\nL’équipe Immers’Tez"},toRecipients:[{emailAddress:{address:email}}]},saveToSentItems:true})});
+              const settings=await getComm(env,g);
+              const graph=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"confirmation",{...candidate,IntituleFormation:cls.Intitule,Voie:cls.Voie,DateImmersion:slot.DateImmersion,ReservationID:id,FormationID:cls.Niveau}),toRecipients:[{emailAddress:{address:email}}]},saveToSentItems:true})});
               mail=graph.status===202?"Accepte Graph":graph.status>=500?"Incertain":"Echec";
             }catch{}
             try{const saved=(await g.read("Reservations",["ReservationID","StatutMail"])).find(x=>x.ReservationID===id);if(saved)await g.patch("Reservations",saved,{StatutMail:mail});else mail="Incertain";}catch{mail="Incertain";}
@@ -486,7 +547,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.14.1",status:"ok",mode:"demo",reservations:false});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.15.0",status:"ok",mode:"demo",reservations:false});
     return json({error:"not_found"},404);
   }
 };
@@ -502,7 +563,7 @@ export class MutationGate {
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm"].includes(url.pathname);
+    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/admin/booking-create","/admin/convention-generate","/admin/convention-send-test","/admin/import-ctm","/admin/communication"].includes(url.pathname);
     if(request.method==="POST"&&url.pathname==="/diagnostic/graph"&&(url.searchParams.has("importClass")||url.searchParams.has("init")))return new Response(JSON.stringify({error:"bootstrap_disabled"}),{status:403,headers:{"Content-Type":"application/json"}});
     if(write){
       if(!env.MUTATION_GATE)return new Response(JSON.stringify({error:"mutation_gate_unavailable"}),{status:503,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://tezenas-immersion.github.io"}});
