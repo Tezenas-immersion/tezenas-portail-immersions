@@ -7,10 +7,11 @@ const table=Uint32Array.from({length:256},(_,n)=>{for(let i=0;i<8;i++)n=(n>>>1)^
 function crc32(data){let c=0xffffffff;for(const byte of data)c=(c>>>8)^table[(c^byte)&255];return (c^0xffffffff)>>>0;}
 const buffer=n=>{const a=new Uint8Array(n);return [a,new DataView(a.buffer)];};
 function concat(parts){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
-export async function fillStoredDocx(input,values){
+const CTM_HASH="12f5c97495086db71b127243b5b287b3be6235302813f7ce134c59bcd6908d6f";
+export async function fillStoredDocx(input,values,ctm=false){
  const bytes=new Uint8Array(input);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
- if(hash!==HASH)throw Error("template_integrity_"+bytes.length+"_"+hash+"_"+(bytes[0]===80&&bytes[1]===75?"zip":"nonzip"));
+ if(hash!==(ctm?CTM_HASH:HASH))throw Error("template_integrity_"+bytes.length+"_"+hash+"_"+(bytes[0]===80&&bytes[1]===75?"zip":"nonzip"));
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),entries=[];
  let p=0,filled=0;
  while(p+30<=bytes.length&&v.getUint32(p,true)===0x04034b50){
@@ -20,8 +21,8 @@ export async function fillStoredDocx(input,values){
    if(dec.decode(name)==="word/document.xml"){
      const source=dec.decode(data),seen=new Set();
      const oldRepresentative="Jérôme LEVET";
-     if(source.split(oldRepresentative).length!==2)throw Error("template_fields");
-     const original=source.replace(oldRepresentative,"Yoann QUITAUD");
+     if(!ctm&&source.split(oldRepresentative).length!==2)throw Error("template_fields");
+     const original=ctm?source:source.replace(oldRepresentative,"Yoann QUITAUD");
      const xml=original.replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
@@ -31,7 +32,7 @@ export async function fillStoredDocx(input,values){
    }
    entries.push({name,data,crc:checksum});p=start+size;
  }
- if(filled!==1||entries.length!==19||v.getUint32(p,true)!==0x02014b50)throw Error("template_zip");
+ if(filled!==1||entries.length!==(ctm?31:19)||v.getUint32(p,true)!==0x02014b50)throw Error("template_zip");
  const local=[],central=[];let offset=0,centralSize=0;
  for(const e of entries){
    const [h,d]=buffer(30);
@@ -67,7 +68,7 @@ const idOK=id=>typeof id==="string"&&/^TEST-V08-[a-f0-9-]{36}$/.test(id);
 const name=(id,ext)=>"RECETTE-"+id+"."+ext;
 const friendlyName=row=>{
  const clean=(v,n)=>String(v||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^a-zA-Z0-9-]+/g,"_").replace(/^_+|_+$/g,"").slice(0,n)||"Inconnu";
- return "RECETTE_Convention_"+clean(row.Nom,35).toUpperCase()+"_"+clean(row.Prenom,25)+"_"+clean(String(row.IntituleFormation||"").replace(/^BTS\s+/i,""),35)+"_"+clean(row.DateImmersion,10)+".pdf";
+ return "RECETTE_Convention_"+(row.Voie==="Apprentissage"?"CTM_":"Initial_")+clean(row.Nom,35).toUpperCase()+"_"+clean(row.Prenom,25)+"_"+clean(String(row.IntituleFormation||"").replace(/^BTS\s+/i,""),35)+"_"+clean(row.DateImmersion,10)+".pdf";
 };
 const path=(env,folder,filename)=>base(env)+"/root:/"+folder+"/"+encodeURIComponent(filename)+":/content";
 async function upload(env,token,filename,bytes,contentType){
@@ -77,12 +78,13 @@ async function upload(env,token,filename,bytes,contentType){
 }
 const formatDate=d=>{if(typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error("date_invalid");return d.split("-").reverse().join("/");};
 export async function generateRecipe(env,g,row){
- if(!idOK(row.ReservationID)||row.Voie!=="Voie scolaire"||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08")throw Error("recipe_only");
+ if(!idOK(row.ReservationID)||!["Voie scolaire","Apprentissage"].includes(row.Voie)||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08")throw Error("recipe_only");
  const values=Object.fromEntries(keys.filter(k=>!["DateNaissance","DateImmersion","DateRedaction"].includes(k)).map(k=>[k,row[k]]));
  values.DateNaissance=formatDate(row.DateNaissance);values.DateImmersion=formatDate(row.DateImmersion);
  values.DateRedaction=new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Paris",day:"numeric",month:"long",year:"numeric"}).format(new Date());
- const template=await readBytes(path(env,"Modeles","Convention-Initial-Modele-Recette.bin"),g.token,"template");
- let docx;try{docx=await fillStoredDocx(template,values);}catch(e){if(/^template_(integrity_\d+_[a-f0-9]{64}_(zip|nonzip)|zip|fields)$/.test(e?.message||""))throw e;throw Error("template_fill_exception");}
+ const ctm=row.Voie==="Apprentissage";
+ const template=await readBytes(path(env,"Modeles",ctm?"Convention-CTM-Modele-Recette.bin":"Convention-Initial-Modele-Recette.bin"),g.token,"template");
+ let docx;try{docx=await fillStoredDocx(template,values,ctm);}catch(e){if(/^template_(integrity_\d+_[a-f0-9]{64}_(zip|nonzip)|zip|fields)$/.test(e?.message||""))throw e;throw Error("template_fill_exception");}
  const doc=await upload(env,g.token,name(row.ReservationID,"docx"),docx,"application/vnd.openxmlformats-officedocument.wordprocessingml.document");
  const pdf=await readBytes(base(env)+"/items/"+encodeURIComponent(doc.id)+"/content?format=pdf",g.token,"conversion");
  if(new TextDecoder().decode(new Uint8Array(pdf,0,Math.min(5,pdf.byteLength)))!=="%PDF-")throw Error("conversion_not_pdf");
