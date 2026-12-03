@@ -20,9 +20,18 @@ export async function fillStoredDocx(input,values,ctm=false){
    const name=bytes.slice(p+30,p+30+nl),start=p+30+nl+xl;let data=bytes.slice(start,start+size),checksum=crc;
    if(dec.decode(name)==="word/document.xml"){
      const source=dec.decode(data),seen=new Set();
-     const oldRepresentative="Jérôme LEVET";
-     if(!ctm&&source.split(oldRepresentative).length!==2)throw Error("template_fields");
-     const original=ctm?source:source.replace(oldRepresentative,"Yoann QUITAUD");
+     const oldRepresentative="Jérôme LEVET, directeur Campus supérieur";
+     if(source.split(oldRepresentative).length!==2)throw Error("template_fields");
+     let original=source.replace(oldRepresentative,ctm?"Christelle VALLA, directrice d’établissement":"Yoann QUITAUD, directeur d’établissement");
+     if(ctm){
+       for(const [before,after] of [
+         ["LYCÉE GÉNÉRAL ET TECHNOLOGIQUE PRIVÉ TEZENAS DU MONTCEL","CENTRE TEZENAS DU MONTCEL FORMATION"],
+         [" du lycée Tezenas du Montcel"," du Centre Tezenas Du Montcel Formation"]
+       ]){
+         if(original.split(before).length!==2)throw Error("template_fields");
+         original=original.replace(before,after);
+       }
+     }
      const xml=original.replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
