@@ -78,7 +78,7 @@ async function authorize(request){
 }
 
 
-const COMM_DEFAULT={welcome:"",confirmationSubject:"Immers’Tez — Confirmation de votre inscription",confirmationBody:"Bonjour {{prenom}},\n\nNous vous confirmons votre inscription à une journée d’immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\n\nLes horaires et votre convention vous seront communiqués quelques jours avant votre venue.\n\nCordialement,\nL’équipe Immers’Tez",conventionSubject:"Immers’Tez — Nouvelle convention — {{nom}} {{prenom}}",conventionBody:"Bonjour,\n\nVeuillez trouver en pièce jointe la convention d’immersion de {{prenom}} {{nom}}.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\nRéférence : {{reference}}\n\nCordialement,\nL’équipe Immers’Tez"};
+const COMM_DEFAULT={welcome:"",confirmationSubject:"Immers’Tez — Confirmation de votre inscription",confirmationBody:"Bonjour {{prenom}},\n\nNous vous confirmons votre inscription à une journée d’immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\n\nVotre convention vous sera adressée dans un second mail après sa génération. Les horaires précis vous seront communiqués par la vie scolaire.\n\nCordialement,\nL’équipe Immers’Tez",conventionSubject:"Immers’Tez — Votre convention — {{nom}} {{prenom}}",conventionBody:"Bonjour,\n\nVeuillez trouver en pièce jointe la convention d’immersion de {{prenom}} {{nom}}. Merci de la faire signer par votre établissement scolaire et de la rapporter le jour de votre immersion.\nFormation : {{formation}}\nCampus : {{campus}}\nDate : {{date}}\nRéférence : {{reference}}\n\nCordialement,\nL’équipe Immers’Tez"};
 const commKeys=Object.keys(COMM_DEFAULT);
 const variables=["prenom","nom","formation","campus","date","reference","classe"];
 function checkComm(v){
@@ -119,9 +119,11 @@ function mailText(settings,type,row){
  return {subject:"[RECETTE] "+render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:"MESSAGE DE RECETTE — aucune inscription réelle.\n\n"+render(settings[type+"Body"])}};
 }
 
+function allowedRecipeEmail(email){return typeof email==="string"&&email.length<=254&&(/^[a-z0-9.!#$%&'*+/=?^_+-]+@(groupetezenas\.org|tezenas\.org)$/.test(email)||email==="ludovic.lorito@trustteam.fr");}
 async function recipeConventionPipeline(env,g,id){
  let row=(await g.read("Reservations",bookingFields)).find(x=>x.ReservationID===id);
  if(!row||row.Statut!=="Test"||row.VersionAcceptation!=="RECETTE-V08"||row.Voie!=="Voie scolaire"||!/^TEST-V08-[a-f0-9-]{36}$/.test(id))throw Error("recipe_only");
+ if(!allowedRecipeEmail(row.Email))throw Error("test_address_not_allowed");
  if(!row.ConventionID){
    const saved=await generateRecipe(env,g,row);
    await g.patch("Reservations",row,{ConventionID:saved.id,StatutConvention:"Recette generee"});
@@ -129,6 +131,7 @@ async function recipeConventionPipeline(env,g,id){
  }
  if(!row)throw Error("graph_read");
  if(["Recette PDF accepte Graph","Recette PDF envoi incertain"].includes(row.StatutConvention))return row.StatutConvention;
+ if(row.StatutMail!=="Accepte Graph")return "Convention generee — confirmation non acceptee";
  if(!["Recette generee","Recette PDF echec"].includes(row.StatutConvention))throw Error("convention_state");
  const {pdf,filename}=await downloadRecipe(env,g,{...row,StatutConvention:"Recette generee"});
  if(pdf.byteLength>2500000)throw Error("attachment_too_large");
@@ -140,7 +143,7 @@ async function recipeConventionPipeline(env,g,id){
  await g.patch("Reservations",row,{StatutConvention:"Recette PDF envoi incertain"});
  let status="Recette PDF envoi incertain";
  try{
-   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:"ludovic.lorito@trustteam.fr"}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
+   const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mailText(settings,"convention",row),toRecipients:[{emailAddress:{address:row.Email}}],attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:filename,contentType:"application/pdf",contentBytes}]},saveToSentItems:true})});
    status=response.status===202?"Recette PDF accepte Graph":[400,401,403,404,413,415,429].includes(response.status)?"Recette PDF echec":"Recette PDF envoi incertain";
  }catch{}
  if(status!=="Recette PDF envoi incertain"){
@@ -261,7 +264,7 @@ const handler = {
         if(!b||typeof b.requestId!=="string"||!/^v08-[a-f0-9]{32}$/.test(b.requestId)||typeof b.title!=="string"||!["Voie scolaire","Apprentissage"].includes(b.way)||typeof b.date!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(b.date))return json({error:"invalid_input"},400);
         const capacityTest=b.capacityTest===true;
         const email=capacityTest?"recette@example.invalid":typeof b.email==="string"?b.email.trim().toLowerCase():"";
-        if(!capacityTest&&(email.length>254||(!/^[a-z0-9.!#$%&'*+/=?^_+-]+@(groupetezenas\.org|tezenas\.org)$/.test(email)&&email!=="ludovic.lorito@trustteam.fr")))return json({error:"test_address_not_allowed"},400);
+        if(!capacityTest&&(!allowedRecipeEmail(email)))return json({error:"test_address_not_allowed"},400);
         const candidate=validateCandidate({Nom:capacityTest?"RECETTE CONCURRENCE":"RECETTE V08",Prenom:"Candidat fictif",Email:email,Telephone:"0600000000",Etablissement:"LYCEE FICTIF",Civilite:"Madame",DateNaissance:"2009-01-01",VilleResidence:"VILLE FICTIVE",CodePostalResidence:"42000",Terminale:"Générale",SpecialitesBac:"Test",AdresseEtablissement:"Adresse fictive",EmailEtablissement:"lycee@example.invalid",TelephoneEtablissement:"0400000000",CiviliteChef:"Monsieur",ChefEtablissement:"CHEF FICTIF",Acceptation:true});
         if(!candidate)return json({error:"invalid_input"},400);
         const g=await businessGraph(env);
@@ -547,7 +550,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.15.0",status:"ok",mode:"demo",reservations:false});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"0.15.1",status:"ok",mode:"demo",reservations:false});
     return json({error:"not_found"},404);
   }
 };
