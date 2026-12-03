@@ -57,7 +57,7 @@ async function showPlanning(token){
  async function load(){
    const old=select.value;data=await call("/admin/planning");
    if(!Array.isArray(data.classes)||!Array.isArray(data.slots))throw Error("Planning invalide.");
-   data.classes.sort((a,b)=>a.Ordre-b.Ordre); const previousConcurrency=concurrencyCourse.value;concurrencyCourse.replaceChildren(...data.classes.filter(c=>c.Actif&&c.Voie==="Voie scolaire").map(c=>{const o=el("option",c.Niveau+" — "+c.Intitule);o.value=c.FormationID;return o;}));if(data.classes.some(c=>c.FormationID===previousConcurrency))concurrencyCourse.value=previousConcurrency; bookingCourse.replaceChildren(...data.classes.filter(c=>c.Actif).map(c=>{const o=el("option",c.Niveau+" — "+c.Intitule);o.value=c.FormationID;return o;})); if(typeof previewCourse!=="undefined"){previewCourse.replaceChildren(...data.classes.filter(c=>c.Actif).map(c=>{const o=el("option",c.Niveau+" — "+c.Intitule);o.value=c.FormationID;return o;}));}
+   data.classes.sort((a,b)=>a.Ordre-b.Ordre);
    select.replaceChildren(...data.classes.map(c=>{const o=el("option",c.Niveau+" — "+c.Intitule+" · "+c.Voie+(c.Actif?"":" (inactive)"));o.value=c.FormationID;return o;}));
    if(data.classes.some(c=>c.FormationID===old))select.value=old;
    summary.textContent=data.classes.length+" classes · "+data.slots.length+" journées enregistrées · "+data.slots.filter(s=>s.Ouvert).reduce((n,s)=>n+Number(s.Capacite),0)+" places prévues";
@@ -122,10 +122,10 @@ async function showPlanning(token){
        const slots=data.slots.filter(s=>s.Ouvert&&ids.has(s.FormationID)),capacity=slots.reduce((n,s)=>n+Number(s.Capacite),0);
        const occupied=slots.reduce((n,s)=>n+d.rows.filter(r=>active(r)&&r.slot===s.DisponibiliteID).length,0);
        const metrics=el("div");metrics.className="metrics";
-       for(const [label,value] of [["Places au planning",capacity],["Inscriptions actives réelles",real.length],["Places non occupées au planning",Math.max(0,capacity-occupied)],["Conventions réelles disponibles",real.filter(r=>r.hasPdf).length],["Réservations de recette actives",tests.length],["Annulations réelles",d.rows.filter(r=>!r.test&&!active(r)).length]]){
+       for(const [label,value] of [["Places au planning",capacity],["Inscriptions actives réelles",real.length],["Places non occupées au planning",Math.max(0,capacity-occupied)],["Conventions réelles disponibles",real.filter(r=>r.hasPdf).length],["Annulations réelles",d.rows.filter(r=>!r.test&&!active(r)).length]]){
          const card=el("div");card.append(el("strong",String(value)),el("span",label));metrics.append(card);
        }
-       area.append(el("h3","Pilotage — toutes années enregistrées"),metrics,el("p","Capacité du planning ouvert, y compris les dates passées et les dates clôturées à J-7. Les tests occupent des places mais ne sont pas comptés comme inscriptions réelles."));
+       area.append(el("h3","Pilotage — toutes années enregistrées"),metrics,el("p","Capacité du planning ouvert, y compris les dates passées et les dates clôturées à J-7."));
        for(const title of [...new Set(classes.map(c=>c.Intitule))]){
          const group=new Set(classes.filter(c=>c.Intitule===title).map(c=>c.FormationID));
          const ss=slots.filter(x=>group.has(x.FormationID)),cap=ss.reduce((n,x)=>n+Number(x.Capacite),0),used=real.filter(r=>ss.some(x=>x.DisponibiliteID===r.slot)).length;
@@ -145,11 +145,11 @@ async function showPlanning(token){
        options(campus,unique(d.rows.map(r=>r.way)),"Tous campus");options(formation,unique(d.rows.map(r=>r.formation)),"Toutes formations");
        options(classe,data.classes.map(c=>[c.FormationID,c.Niveau+" — "+c.Intitule]),"Toutes classes");options(year,unique(d.rows.map(r=>r.year)),"Toutes années");
        options(state,[["active","Actives"],["cancelled","Annulées"]],"Tous statuts");
-       options(kind,[["real","Réelles"],["test","Recette"]],"Toutes catégories");kind.value="real";
+       options(kind,[["real","Réelles"]],"Réelles");kind.value="real";
        const isCancelled=r=>["annule","annulee","annulé","annulée","cancelled"].includes(String(r.statut).toLowerCase());
        const fold=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
        const matches=r=>(!search.value||fold(r.nom+" "+r.prenom+" "+r.email).includes(fold(search.value)))&&(!campus.value||r.way===campus.value)&&(!formation.value||r.formation===formation.value)&&(!classe.value||r.classe===classe.value)&&(!year.value||r.year===year.value)&&(!state.value||(state.value==="cancelled")===isCancelled(r))&&(!kind.value||(kind.value==="test")===r.test)&&(!from.value||r.date>=from.value)&&(!to.value||r.date<=to.value);
-       for(const [l,n] of [["Recherche",search],["Campus",campus],["Formation",formation],["Classe",classe],["Année scolaire",year],["Statut",state],["Catégorie",kind],["Du",from],["Au",to]])filters.append(field(l,n));
+       for(const [l,n] of [["Recherche",search],["Campus",campus],["Formation",formation],["Classe",classe],["Année scolaire",year],["Statut",state],["Du",from],["Au",to]])filters.append(field(l,n));
        area.append(filters);
        const count=el("p"),exportBar=el("div");exportBar.className="toolbar";area.append(count,exportBar);
        const selected=()=>d.rows.filter(matches);
@@ -176,7 +176,7 @@ async function showPlanning(token){
        for(const t of ["Candidat","Formation / classe","Date","État","Convention","Mail","Action"])head.append(el("th",t));table.append(head);
        const refreshRows=()=>{for(const row of Array.from(table.querySelectorAll("tr")).slice(1))row.remove();const rows=selected();count.textContent=rows.length?rows.length+" dossier(s) correspondant aux filtres":"Aucune réservation correspondant aux filtres.";excel.disabled=!rows.length;archive.disabled=!rows.some(r=>r.hasPdf);for(const r of rows.sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
          const tr=el("tr");
-         for(const t of [r.prenom+" "+r.nom,r.formation+" / "+classLabel(r),dateFR(r.date),isCancelled(r)?"Annulée":r.test?"Recette":r.statut,r.convention==="Recette PDF accepte Graph"?"PDF accepté par Graph":r.convention||"—",r.mail==="Accepte Graph"?"Accepté par Graph":r.mail||"—"])tr.append(el("td",t));
+         for(const t of [r.prenom+" "+r.nom,r.formation+" / "+classLabel(r),dateFR(r.date),isCancelled(r)?"Annulée":r.test?"Recette":r.statut,r.convention==="PDF accepte Graph"?"PDF accepté par Graph":r.convention||"—",r.mail==="Accepte Graph"?"Accepté par Graph":r.mail||"—"])tr.append(el("td",t));
          const td=el("td"),cancel=btn("Annuler",async()=>{if(busy||!confirm("Annuler cette réservation et libérer la place ?"))return;busy=true;try{await call("/admin/reservation-change",{action:"cancel",id:r.id,etag:r.etag});feedback.textContent="Réservation annulée.";render();}catch(e){feedback.textContent=e.message;}finally{busy=false;}});
          cancel.disabled=["annule","annulee","annulé","annulée","cancelled"].includes(String(r.statut).toLowerCase());td.append(cancel);
          const details=btn("Fiche candidat",async()=>{if(busy)return;busy=true;try{
@@ -185,13 +185,13 @@ async function showPlanning(token){
            editor.scrollIntoView({block:"nearest"});
          }catch(e){feedback.textContent=e.message;}finally{busy=false;}});
          td.append(details);
-         if(r.id.startsWith("TEST-V08-")&&r.statut==="Test"&&r.convention!=="Non applicable"){
-           const generate=btn("Générer la convention",async()=>{if(busy||!confirm("Générer la convention non signée de recette dans SharePoint ? Aucun mail ne sera envoyé."))return;busy=true;generate.disabled=true;generate.textContent="Génération en cours…";feedback.textContent="Génération Word et PDF en cours…";
+         if(r.id.startsWith("IMM-")&&r.statut==="Confirmee"&&r.convention!=="Non applicable"){
+           const generate=btn("Générer la convention",async()=>{if(busy||!confirm("Générer la convention non signée dans SharePoint ? Aucun mail ne sera envoyé."))return;busy=true;generate.disabled=true;generate.textContent="Génération en cours…";feedback.textContent="Génération Word et PDF en cours…";
              try{const res=await fetch(endpoint+"/admin/convention-generate",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent="Convention de recette générée et enregistrée dans SharePoint.";render();}
              catch(e){feedback.textContent="Génération : "+e.message;alert("Génération : "+e.message);}finally{busy=false;generate.disabled=false;generate.textContent="Générer la convention";}
            });td.append(generate);
          }
-         if(["Recette generee","Recette PDF accepte Graph","Recette PDF envoi incertain","Recette PDF echec"].includes(r.convention)){
+         if(["Generee","PDF accepte Graph","PDF envoi incertain","PDF echec"].includes(r.convention)){
            const download=btn("Télécharger PDF",async()=>{if(busy)return;busy=true;try{
              const res=await fetch(endpoint+"/admin/convention-download?id="+encodeURIComponent(r.id),{headers:{Authorization:"Bearer "+token},cache:"no-store"});
              if(!res.ok){const d=await res.json();throw Error(d.error||res.status);}
@@ -199,8 +199,8 @@ async function showPlanning(token){
              const url=URL.createObjectURL(blob);const a=el("a");a.href=url;a.download=res.headers.get("Content-Disposition")?.match(/filename="([A-Za-z0-9_.-]+)"/)?.[1]||"Convention.pdf";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
            }catch(e){feedback.textContent=e.message;}finally{busy=false;}});td.append(download);
          }
-         if(r.id.startsWith("TEST-V08-")&&r.statut==="Test"&&["En attente","Modele alternance indisponible","Recette generee","Recette PDF echec"].includes(r.convention)){
-           const send=btn("Traiter la convention de recette",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF de recette à l’adresse autorisée du candidat fictif, après confirmation ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
+         if(r.id.startsWith("IMM-")&&r.statut==="Confirmee"&&["En attente","Modele alternance indisponible","Generee","PDF echec"].includes(r.convention)){
+           const send=btn("Traiter la convention",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF à l’adresse renseignée du candidat, après confirmation ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
              try{const res=await fetch(endpoint+"/admin/convention-send-test",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent=d.convention;render();}
              catch(e){feedback.textContent="Convention : "+e.message;alert(feedback.textContent);}finally{busy=false;send.disabled=false;}
            });td.append(send);
@@ -208,7 +208,7 @@ async function showPlanning(token){
          tr.append(td);table.append(tr);
        }
        }; refreshRows();for(const n of [search,campus,formation,classe,year,state,kind,from,to])n.addEventListener("input",refreshRows);wrap.append(table);area.append(wrap);
-       area.append(el("p",d.recipeCount+" ligne(s) de recette V0.6 exclue(s)."));
+       
      }).catch(e=>{area.replaceChildren(el("p",e.message));});return;
    }
    if(mode==="classes"){for(const c of data.classes){const row=el("div");row.className="classrow";row.append(el("span",c.Niveau+" — "+c.Intitule+" · "+c.Voie+(c.Actif?"":" · inactive")),btn("Modifier",()=>classEdit(c)));content.append(row);}content.append(btn("Ajouter une classe",()=>classEdit(null)));return;}
@@ -229,119 +229,20 @@ async function showPlanning(token){
  }
  nav.className="toolbar";nav.append(btn("‹",()=>{view.setMonth(view.getMonth()-1);render();}),month,btn("›",()=>{view.setMonth(view.getMonth()+1);render();}));
  const tabs=el("div");tabs.className="toolbar";for(const [m,t] of [["overview","Tableau de bord"],["calendar","Par classe"],["global","Vue globale"],["classes","Formations et classes"],["reservations","Réservations"],["communication","Communication"]])tabs.append(btn(t,()=>{mode=m;render();}));tabs.append(btn("Actualiser",async()=>{try{await load();render();}catch(e){feedback.textContent=e.message;}}));
- const recipe=el("details"),output=el("p");recipe.append(el("summary","Nettoyage de la recette V0.6"),el("p","Supprime uniquement les inscriptions techniques RECETTE-V06 identifiées par le serveur."),btn("Nettoyer les tests V0.6",async()=>{if(busy||!confirm("Supprimer les réservations fictives V0.6 ?"))return;busy=true;try{const d=await call("/admin/reservation-change",{action:"cleanup-v06"});output.textContent=d.removed+" ligne(s) de recette supprimée(s).";}catch(e){output.textContent=e.message;}finally{busy=false;}}),output);panel.append(recipe);
- const previewBox=el("details"),previewCourse=el("select"),previewDate=inp("date",""),previewResult=el("pre");
- previewBox.append(el("summary","Recette métier V0.7"),el("p","Validation serveur d’un candidat fictif sur le vrai planning, sans enregistrement."),field("Formation",previewCourse),field("Date",previewDate),btn("Vérifier le créneau",async()=>{
-   if(busy)return;const c=data.classes.find(x=>x.FormationID===previewCourse.value);if(!c||!previewDate.value)return;
-   const candidate={Nom:"RECETTE",Prenom:"FICTIF",Email:"recette@example.invalid",Telephone:"0600000000",Etablissement:"LYCEE FICTIF",Civilite:"Madame",DateNaissance:"2009-01-01",VilleResidence:"VILLE FICTIVE",CodePostalResidence:"42000",Terminale:"Générale",SpecialitesBac:"Test",AdresseEtablissement:"Adresse fictive",EmailEtablissement:"lycee@example.invalid",TelephoneEtablissement:"0400000000",CiviliteChef:"Monsieur",ChefEtablissement:"CHEF FICTIF",Acceptation:true};
-   try{previewResult.textContent=JSON.stringify(await call("/admin/booking-preview",{title:c.Intitule,way:c.Voie,date:previewDate.value,candidate}),null,2);}catch(e){previewResult.textContent=e.message;}
- }),previewResult);panel.append(previewBox);
-
- const mailBox=el("details"),mailAddress=inp("email",""),mailOutput=el("p");
- mailAddress.placeholder="prenom.nom@groupetezenas.org";mailAddress.maxLength=254;mailAddress.required=true;
- const sendTest=btn("Envoyer un mail de test",async()=>{
-   if(busy)return;const email=mailAddress.value.trim();
-   if(!mailAddress.reportValidity()||(!/@(groupetezenas\.org|tezenas\.org)$/i.test(email)&&email.toLowerCase()!=="ludovic.lorito@trustteam.fr")){mailOutput.textContent="Utilisez une adresse Tézenas ou votre adresse Trustteam autorisée pour la recette.";return;}
-   if(!confirm("Envoyer un mail technique fictif à "+email+" ?"))return;
-   busy=true;sendTest.disabled=true;mailOutput.textContent="Envoi en cours…";
-   try{
-     const r=await fetch(endpoint+"/admin/mail-test",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({email}),cache:"no-store"});
-     const d=await r.json();
-     mailOutput.textContent=r.status===202&&d.status==="accepted"?"HTTP 202 — Microsoft Graph a accepté le message. Vérifiez sa réception et les éléments envoyés.":d.error==="mail_permission_denied"?"Graph HTTP 403 — autorisation refusée, vérifiez notamment la propagation RBAC.":"Échec : "+(d.error||r.status)+(d.graphHttp?" (Graph HTTP "+d.graphHttp+")":"");
-   }catch{mailOutput.textContent="Résultat incertain. Vérifiez la réception avant de relancer.";}
-   finally{busy=false;sendTest.disabled=false;}
- });
- mailOutput.setAttribute("role","status");mailBox.append(el("summary","Recette messagerie V0.7.2"),el("p","Envoi réel depuis la boîte Immers’Tez, vers une adresse Tézenas ou l’adresse Trustteam autorisée pour le test externe. Aucun candidat ni réservation créé."),field("Adresse professionnelle destinataire",mailAddress),sendTest,mailOutput);panel.append(mailBox);
- const bookingBox=el("details"),bookingCourse=el("select"),bookingDate=inp("date",""),bookingEmail=inp("email",""),bookingOutput=el("pre");
- let pendingBooking=null;
- bookingEmail.placeholder="Adresse de recette autorisée";bookingEmail.required=true;
- const createBooking=btn("Créer une réservation fictive",async()=>{
-   if(busy)return;const c=data.classes.find(x=>x.FormationID===bookingCourse.value);
-   if(!c||!bookingDate.value||!bookingEmail.reportValidity())return;
-   const body={title:c.Intitule,way:c.Voie,date:bookingDate.value,email:bookingEmail.value.trim()};
-   const key=JSON.stringify(body);
-   if(pendingBooking&&pendingBooking.key!==key){bookingOutput.textContent="Une demande précédente est en attente. Vérifiez son résultat avec les mêmes paramètres avant de continuer.";return;}
-   if(!confirm("Créer une réservation fictive, envoyer la confirmation et traiter la convention PDF de recette ?"))return;
-   if(!pendingBooking)pendingBooking={key,requestId:"v08-"+crypto.randomUUID().replaceAll("-","")};
-   busy=true;createBooking.disabled=true;
-   try{
-     const response=await fetch(endpoint+"/admin/booking-create",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({...body,requestId:pendingBooking.requestId}),cache:"no-store"});
-     const d=await response.json();bookingOutput.textContent=JSON.stringify(d,null,2);
-     if(response.ok||[400,409].includes(response.status))pendingBooking=null;
-     if(response.ok){await load();render();}
-   }catch{bookingOutput.textContent="Résultat incertain. Relancez avec les mêmes paramètres sans actualiser la page.";}
-   finally{busy=false;createBooking.disabled=false;}
- });
- bookingBox.append(el("summary","Recette inscription V0.10"),el("p","Candidat fictif imposé par le serveur. Confirmation et convention du campus sélectionné envoyées à la même adresse de recette autorisée. Occupe une place : annulez après le test."),field("Formation",bookingCourse),field("Date",bookingDate),field("Adresse de réception du mail de recette",bookingEmail),createBooking,bookingOutput);panel.append(bookingBox);
- const concurrencyBox=el("details"),concurrencyCourse=el("select"),concurrencyDate=inp("date",""),concurrencyOutput=el("pre");
- let testIds=[];
- const concurrencyButton=btn("Tester les réservations simultanées",async()=>{
-   if(busy||testIds.length)return;
-   const c=data.classes.find(x=>x.FormationID===concurrencyCourse.value);
-   if(!c||!concurrencyDate.value)return;
-   busy=true;concurrencyButton.disabled=true;concurrencyOutput.textContent="Contrôle des disponibilités…";
-   try{
-     const p=await fetch(endpoint+"/public/planning",{cache:"no-store"});
-     if(!p.ok)throw Error("Planning indisponible");
-     const d=await p.json(),ids=new Set(d.classes.filter(x=>x.title===c.Intitule).map(x=>x.id));
-     const free=d.slots.filter(x=>ids.has(x.classId)&&x.date===concurrencyDate.value).reduce((n,x)=>n+Number(x.remaining),0);
-     if(!Number.isInteger(free)||free<1||free>4)throw Error("Choisissez une journée Initial avec 1 à 4 places libres.");
-     if(!confirm("Envoyer "+(free+1)+" demandes simultanées pour "+free+" places libres ? Aucun mail ne sera envoyé. Les réservations fictives occuperont les places jusqu’à leur annulation."))return;
-     const payload={title:c.Intitule,way:c.Voie,date:concurrencyDate.value,capacityTest:true};
-     const keys=Array.from({length:free+1},()=>"v08-"+crypto.randomUUID().replaceAll("-",""));
-     async function attempt(requestId){
-       try{const res=await fetch(endpoint+"/admin/booking-create",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({...payload,requestId}),cache:"no-store"});const result=await res.json();return {http:res.status,requestId,...result};}
-       catch{return {http:0,requestId,error:"resultat_incertain"};}
-     }
-     const results=await Promise.all(keys.map(attempt));
-     testIds=results.filter(x=>x.http===201&&x.capacityTest===true&&x.id).map(x=>x.id);
-     const winner=results.find(x=>x.http===201);
-     const replay=winner?await attempt(winner.requestId):null;
-     const p2=await fetch(endpoint+"/public/planning",{cache:"no-store"});
-     let after=null;if(p2.ok){const d2=await p2.json();after=d2.slots.filter(x=>ids.has(x.classId)&&x.date===payload.date).reduce((n,x)=>n+Number(x.remaining),0);}
-     const accepted=results.filter(x=>x.http===201&&x.capacityTest===true).length,rejected=results.filter(x=>x.http===409&&x.error==="full_or_closed").length;
-     concurrencyOutput.textContent=JSON.stringify({resultat:accepted===free&&rejected===1&&replay?.replayed===true&&replay.id===winner.id&&after===0?"OK":"A VERIFIER",placesAvant:free,acceptes:accepted,refuses:rejected,placesApres:after,tentatives:results,repetition:replay},null,2);
-     if(results.some(x=>x.http===0||x.http>=500))concurrencyOutput.textContent+="\nVérifiez les lignes RECETTE CONCURRENCE dans Réservations : certaines écritures peuvent être incertaines.";
-   }catch(e){concurrencyOutput.textContent=e.message;}
-   finally{busy=false;concurrencyButton.disabled=testIds.length>0;}
- });
- const cleanup=btn("Annuler les réservations de ce test",async()=>{
-   if(busy||!testIds.length||!confirm("Libérer les places occupées par les réservations fictives de ce test ?"))return;
-   busy=true;cleanup.disabled=true;
-   try{
-     const d=await call("/admin/reservations");let n=0;
-     for(const id of [...testIds]){
-       const row=d.rows.find(x=>x.id===id&&x.nom==="RECETTE CONCURRENCE");
-       if(!row)continue;
-       await call("/admin/reservation-change",{action:"cancel",id,etag:row.etag});testIds=testIds.filter(x=>x!==id);n++;
-     }
-     concurrencyOutput.textContent+="\n"+n+" réservation(s) annulée(s). Vérifiez le retour des places sur le portail public.";
-     if(testIds.length)concurrencyOutput.textContent+="\nCertaines lignes restent à vérifier dans Réservations.";
-     mode="reservations";render();
-   }catch(e){concurrencyOutput.textContent+="\nNettoyage : "+e.message;}
-   finally{busy=false;cleanup.disabled=false;concurrencyButton.disabled=testIds.length>0;}
- });
- concurrencyBox.append(el("summary","Recette concurrence V0.11"),el("p","Test sur un vrai créneau Initial, sans mail ni convention. Les places doivent être libérées après le test."),field("Formation",concurrencyCourse),field("Date",concurrencyDate),concurrencyButton,cleanup,concurrencyOutput);panel.append(concurrencyBox);
- select.onchange=render;feedback.setAttribute("role","status");const ctmBox=el("details"),ctmCapacity=inp("number",""),ctmOutput=el("pre");
- ctmCapacity.min=1;ctmCapacity.max=30;ctmCapacity.required=true;ctmCapacity.placeholder="Capacité à confirmer";
- const importCtm=btn("Importer les 37 journées CTM",async()=>{
-   if(busy||!ctmCapacity.reportValidity())return;
-   const capacity=Number(ctmCapacity.value);
-   if(!Number.isInteger(capacity)||capacity<1||capacity>30)return;
-   if(!confirm("Importer les 37 journées Alternance avec "+capacity+" place(s) par formation et par journée ? Les dates existantes ne seront pas modifiées."))return;
-   busy=true;importCtm.disabled=true;ctmOutput.textContent="Import en cours…";
-   try{const results=[];for(const code of ["GPME","NDRC","MCO","CG","PI"]){const d=await call("/admin/import-ctm",{code,capacity});results.push(d);ctmOutput.textContent=JSON.stringify(results,null,2);}await load();render();}
-   catch(e){ctmOutput.textContent+="\nImport interrompu : "+e.message+" — relance possible sans modifier les journées existantes.";}
-   finally{busy=false;importCtm.disabled=false;}
- });
- const renameCtm=btn("Simplifier les libellés CTM (ALT)",async()=>{
-   if(busy||!confirm("Renommer les cinq parcours CTM sans modifier les dates, capacités ou réservations ?"))return;
-   busy=true;renameCtm.disabled=true;ctmOutput.textContent="Renommage…";
-   try{const d=await call("/admin/rename-ctm",{});ctmOutput.textContent=JSON.stringify(d,null,2);await load();render();}
-   catch(e){ctmOutput.textContent="Renommage : "+e.message+" — relance possible.";}
-   finally{busy=false;renameCtm.disabled=false;}
- });
- ctmBox.append(el("summary","Import planning CTM — janvier à mars 2027"),el("p","37 journées, 5 parcours ALT. La répartition pédagogique des élèves est gérée en interne par le CTM."),field("Places par formation et par journée (à confirmer)",ctmCapacity),importCtm,renameCtm,ctmOutput);panel.append(ctmBox);
-const technical=el("details");technical.className="technical";technical.append(el("summary","Outils techniques — recette"));for(const child of Array.from(panel.children))if(child.tagName==="DETAILS")technical.append(child);panel.append(el("h2","Gestion des immersions"),el("p","Inscriptions publiques désactivées — planning de démonstration."),summary,tabs,select,nav,content,editor,feedback,technical);
+ select.onchange=render;feedback.setAttribute("role","status");
+ panel.append(el("h2","Gestion des immersions"),summary,tabs,select,nav,content,editor,feedback);
+ try{
+   const pending=await call("/admin/cleanup-tests",{confirm:false});
+   if(pending.count>0){
+     const cleanupBox=el("div"),cleanupStatus=el("p");cleanupBox.className="comm-preview";
+     const clean=btn("Supprimer les inscriptions fictives",async()=>{
+       if(busy||!confirm("Supprimer uniquement les "+pending.count+" réservations de recette et leurs documents associés ?"))return;
+       busy=true;clean.disabled=true;
+       try{const d=await call("/admin/cleanup-tests",{confirm:true});cleanupStatus.textContent=d.removed+" inscriptions fictives et "+d.files+" documents supprimés.";await load();render();clean.remove();}
+       catch(e){cleanupStatus.textContent=e.message;clean.disabled=false;}finally{busy=false;}
+     });
+     cleanupBox.append(el("p",pending.count+" inscriptions de recette à nettoyer avant ouverture."),clean,cleanupStatus);panel.prepend(cleanupBox);
+   }
+ }catch(e){feedback.textContent="Vérification du nettoyage : "+e.message;}
  try{await load();render();}catch(e){feedback.textContent=e.message;}
 }
