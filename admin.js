@@ -91,8 +91,8 @@ async function showPlanning(token){
        area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est adressé au candidat ou au parent (adresse du formulaire), après acceptation de la confirmation et génération du PDF."));
        let activeBody=null;
        const vars=el("div");vars.className="toolbar";
-       for(const k of ["prenom","nom","formation","campus","date","reference","classe"]){const b=btn("{{"+k+"}}",()=>{const n=activeBody||fields.confirmationBody;if(!n)return;n.setRangeText("{{"+k+"}}",n.selectionStart??n.value.length,n.selectionEnd??n.value.length,"end");n.focus();showPreview();});vars.append(b);}
-       const sample={prenom:"Camille",nom:"MARTIN",formation:"BTS Tourisme",campus:"Campus Initial",date:"18/12/2026",reference:"IMM-EXEMPLE",classe:"TOA 1"};
+       for(const k of ["prenom","nom","formation","campus","date","reference","classe","adresse","telephone"]){const b=btn("{{"+k+"}}",()=>{const n=activeBody||fields.confirmationBody;if(!n)return;n.setRangeText("{{"+k+"}}",n.selectionStart??n.value.length,n.selectionEnd??n.value.length,"end");n.focus();showPreview();});vars.append(b);}
+       const sample={adresse:"5 rue Lamartine, 42000 Saint-Étienne",telephone:"04 77 92 36 27",prenom:"Camille",nom:"MARTIN",formation:"BTS Tourisme",campus:"Campus Initial",date:"18/12/2026",reference:"IMM-EXEMPLE",classe:"TOA 1"};
        const resolve=x=>x.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>sample[k]??"{{"+k+"}}");
        function showPreview(){preview.replaceChildren();for(const [title,subject,body] of [["Confirmation candidat","confirmationSubject","confirmationBody"],["Transmission au candidat ou parent","conventionSubject","conventionBody"]]){preview.append(el("h4",title),el("strong",resolve(fields[subject].value)),el("p",resolve(fields[body].value)));if(body==="conventionBody")preview.append(el("small","Pièce jointe : Convention_MARTIN_Camille_Tourisme_2026-12-18.pdf"));}}
        for(const [key,label,max,rows] of specs){
@@ -199,7 +199,7 @@ async function showPlanning(token){
              const url=URL.createObjectURL(blob);const a=el("a");a.href=url;a.download=res.headers.get("Content-Disposition")?.match(/filename="([A-Za-z0-9_.-]+)"/)?.[1]||"Convention.pdf";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
            }catch(e){feedback.textContent=e.message;}finally{busy=false;}});td.append(download);
          }
-         if(r.id.startsWith("TEST-V08-")&&r.statut==="Test"&&["En attente","Recette generee","Recette PDF echec"].includes(r.convention)){
+         if(r.id.startsWith("TEST-V08-")&&r.statut==="Test"&&["En attente","Modele alternance indisponible","Recette generee","Recette PDF echec"].includes(r.convention)){
            const send=btn("Traiter la convention de recette",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF de recette à l’adresse autorisée du candidat fictif, après confirmation ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
              try{const res=await fetch(endpoint+"/admin/convention-send-test",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent=d.convention;render();}
              catch(e){feedback.textContent="Convention : "+e.message;alert(feedback.textContent);}finally{busy=false;send.disabled=false;}
@@ -272,7 +272,7 @@ async function showPlanning(token){
    }catch{bookingOutput.textContent="Résultat incertain. Relancez avec les mêmes paramètres sans actualiser la page.";}
    finally{busy=false;createBooking.disabled=false;}
  });
- bookingBox.append(el("summary","Recette inscription V0.10"),el("p","Candidat fictif imposé par le serveur. Confirmation et convention Initial envoyées à la même adresse de recette autorisée. Occupe une place : annulez après le test."),field("Formation",bookingCourse),field("Date",bookingDate),field("Adresse de réception du mail de recette",bookingEmail),createBooking,bookingOutput);panel.append(bookingBox);
+ bookingBox.append(el("summary","Recette inscription V0.10"),el("p","Candidat fictif imposé par le serveur. Confirmation et convention du campus sélectionné envoyées à la même adresse de recette autorisée. Occupe une place : annulez après le test."),field("Formation",bookingCourse),field("Date",bookingDate),field("Adresse de réception du mail de recette",bookingEmail),createBooking,bookingOutput);panel.append(bookingBox);
  const concurrencyBox=el("details"),concurrencyCourse=el("select"),concurrencyDate=inp("date",""),concurrencyOutput=el("pre");
  let testIds=[];
  const concurrencyButton=btn("Tester les réservations simultanées",async()=>{
