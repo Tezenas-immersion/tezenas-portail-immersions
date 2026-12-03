@@ -9,12 +9,12 @@ const fmt=new Intl.DateTimeFormat("fr-FR",{weekday:"long",day:"numeric",month:"l
 function render(){
  $("ways").replaceChildren(...["Voie scolaire","Apprentissage"].map(w=>{const b=button(w==="Voie scolaire"?"Campus Initial — Voie scolaire":"Campus Alternance — Apprentissage",()=>{way=w;course="";selected="";render();});b.classList.toggle("active",way===w);return b;}));
  $("coursesPanel").hidden=!way;
- const names=way==="Apprentissage"?alternate:[...new Set(classes.map(c=>c.title))];
- $("courses").replaceChildren(...names.map(n=>{const b=button(n,()=>{course=n;selected="";const first=slots.filter(s=>classes.some(c=>c.id===s.classId&&c.title===n)).map(s=>s.date).sort()[0];if(first){const [y,m]=first.split("-").map(Number);view=new Date(y,m-1,1);}render();});b.classList.toggle("active",n===course);return b;}));
- $("courseInfo").textContent=way==="Apprentissage"?"Planning de l’alternance en attente de transmission.":way==="Voie scolaire"&&loaded&&!names.length?"Aucune formation publiée pour le moment.":"";
- $("calendarPanel").hidden=!course||way!=="Voie scolaire";
+ const names=[...new Set(classes.filter(c=>c.way===way).map(c=>c.title))];
+ $("courses").replaceChildren(...names.map(n=>{const b=button(n,()=>{course=n;selected="";const first=slots.filter(s=>classes.some(c=>c.id===s.classId&&c.title===n&&c.way===way)).map(s=>s.date).sort()[0];if(first){const [y,m]=first.split("-").map(Number);view=new Date(y,m-1,1);}render();});b.classList.toggle("active",n===course);return b;}));
+ $("courseInfo").textContent=way&&loaded&&!names.length?"Aucune formation publiée pour le moment.":"";
+ $("calendarPanel").hidden=!course;
  $("month").textContent=view.toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
- const ids=new Set(classes.filter(c=>c.title===course).map(c=>c.id)),cells=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"].map(x=>node("small",x));
+ const ids=new Set(classes.filter(c=>c.title===course&&c.way===way).map(c=>c.id)),cells=["Lun","Mar","Mer","Jeu","Ven","Sam","Dim"].map(x=>node("small",x));
  for(let i=0;i<(view.getDay()+6)%7;i++)cells.push(node("span",""));
  for(let d=1;d<=new Date(view.getFullYear(),view.getMonth()+1,0).getDate();d++){
   const date=iso(view.getFullYear(),view.getMonth(),d),daySlots=slots.filter(s=>ids.has(s.classId)&&s.date===date),capacity=daySlots.reduce((a,s)=>a+s.remaining,0);
@@ -26,7 +26,7 @@ function render(){
  $("selection").textContent=selected?course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+". Les inscriptions ne sont pas encore ouvertes.":"";
  const formPanel=$("formPanel");
  if(formPanel){
-   formPanel.hidden=!selected||way!=="Voie scolaire"||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
+   formPanel.hidden=!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
    $("bookingSummary").textContent=formPanel.hidden?"":course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+" — journée entière, horaires communiqués ultérieurement.";
    $("preview").textContent="";
  }
