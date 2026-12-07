@@ -471,11 +471,36 @@ const handler = {
         const g=await businessGraph(env);
         const classes=await g.read("Formations",classFields);
         const cls=classes.find(c=>c.FormationID===b.id);
+        if(b.action==="class-delete"){
+          if(!cls)return json({error:"not_found"},404);
+          if(b.etag!==cls._etag)return json({error:"conflict"},409);
+          const slots=(await g.read("Disponibilites",slotFields)).filter(x=>x.FormationID===cls.FormationID);
+          const ids=new Set(slots.map(x=>x.DisponibiliteID));
+          const rows=(await g.read("Reservations",bookingFields)).filter(x=>x.FormationID===cls.FormationID||ids.has(x.DisponibiliteID));
+          // Exact, explicitly authorized cleanup of the user's cancelled demonstration.
+          const test=cls.FormationID==="a34af7d6-3fab-4567-8b3b-3cc867a4a387"&&cls.Intitule==="Test-Ludo"&&cls.Actif===false;
+          const claims=object(request.headers.get("Authorization").slice(7).split(".")[1]);
+          const tech=["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8","9b898e2c-8a06-4ed8-8aa2-2464061c7cad"].includes(claims.oid);
+          if(rows.length&&!(test&&tech&&rows.every(x=>x.ReservationID==="IMM-b1d99c2c-fba5-4528-8d35-cdca50e92071"&&cancelled(x)&&x.FormationID===cls.FormationID)))return json({error:"class_has_reservations"},409);
+          if(!cls.Actif){}else{await g.patch("Formations",cls,{Actif:false});}
+          for(const row of rows){
+            for(const ext of ["docx","pdf"]){
+              const p="https://graph.microsoft.com/v1.0/sites/"+encodeURIComponent(env.SP_SITE_ID)+"/drive/root:/Conventions/"+encodeURIComponent(row.ReservationID+"."+ext);
+              const del=await fetch(p,{method:"DELETE",headers:{Authorization:"Bearer "+g.token},redirect:"manual"});
+              if(!del.ok&&del.status!==404)throw Error("cleanup_file");
+            }
+            await g.remove("Reservations",row);
+          }
+          for(const slot of slots)await g.remove("Disponibilites",slot);
+          const current=(await g.read("Formations",classFields)).find(c=>c.FormationID===b.id);
+          if(current)await g.remove("Formations",current);
+          return json({status:"ok",removedSlots:slots.length,removedReservations:rows.length});
+        }
         if(b.action==="class"){
           const valid=x=>typeof x==="string"&&x.trim().length>0&&x.trim().length<=150;
           if(!valid(b.label)||!valid(b.title)||!["Voie scolaire","Apprentissage"].includes(b.way)||typeof b.active!=="boolean")return json({error:"invalid_input"},400);
           const fields={Title:b.label.trim(),Niveau:b.label.trim(),Intitule:b.title.trim(),Voie:b.way,Actif:b.active};
-          if(b.id){if(!cls)return json({error:"not_found"},404);if(b.etag!==cls._etag)return json({error:"conflict"},409);if(b.way!==cls.Voie)return json({error:"way_immutable"},400);await g.patch("Formations",cls,fields);}
+          if(b.id){if(!cls)return json({error:"not_found"},404);if(classes.some(c=>c.FormationID!==b.id&&c.Voie===b.way&&c.Niveau.toLowerCase()===fields.Niveau.toLowerCase()))return json({error:"duplicate_class"},409);if(b.etag!==cls._etag)return json({error:"conflict"},409);if(b.way!==cls.Voie)return json({error:"way_immutable"},400);await g.patch("Formations",cls,fields);}
           else{if(classes.some(c=>c.Voie===b.way&&c.Niveau.toLowerCase()===fields.Niveau.toLowerCase()))return json({error:"duplicate_class"},409);await g.add("Formations",{...fields,FormationID:crypto.randomUUID(),Ordre:classes.length+1});}
           return json({status:"ok"});
         }
