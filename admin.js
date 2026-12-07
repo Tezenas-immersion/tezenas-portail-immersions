@@ -238,7 +238,7 @@ async function showPlanning(token){
  try{
    const payload=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
    const oid=JSON.parse(atob(payload.padEnd(Math.ceil(payload.length/4)*4,"="))).oid;
-   if(["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8"].includes(oid)){
+   if(["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8","9b898e2c-8a06-4ed8-8aa2-2464061c7cad"].includes(oid)){
      const recipe=el("details"),campus=el("select"),msg=el("p");msg.setAttribute("role","status");
      for(const [id,label] of [["BTS","BTS — Campus Initial"],["CTM","CTM — Campus Alternance"]]){const opt=el("option",label);opt.value=id;campus.append(opt);}
      const test=btn("Générer une convention de test",async()=>{
