@@ -1,4 +1,4 @@
-import { generateRecipe, downloadRecipe } from "./conventions.js";
+import { generateRecipe, downloadRecipe, previewConvention } from "./conventions.js";
 const CLASS_SEED=[["CG1","CG 1","BTS Comptabilité et Gestion","2026-12-10 2027-01-07 2027-01-14 2027-01-21 2027-01-28 2027-02-04 2027-02-11 2027-02-18 2027-02-25 2027-03-04 2027-03-11"],["SAM1","SAM 1","BTS AMRH (ex-SAM)","2026-12-11 2026-12-18 2027-01-08 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"],["MCO1","MCO 1","BTS MCO","2026-12-15 2027-01-05 2027-01-12 2027-02-02 2027-02-09 2027-02-16 2027-02-23 2027-03-02 2027-03-09"],["NDRC1","NDRC 1","BTS NDRC","2027-01-06 2027-01-13 2027-01-20 2027-02-03 2027-02-10 2027-02-17 2027-02-24 2027-03-03 2027-03-10"],["TOA1","TOA 1","BTS Tourisme","2026-12-18 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"],["TOB1","TOB 1","BTS Tourisme","2026-12-18 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"]];
 // Temporary review lock: no public writes or mail until privacy review is complete.
 const PRIVACY_REVIEW_LOCK=true;
@@ -233,6 +233,19 @@ const handler = {
         const allowed=new Set(active.map(c=>c.FormationID));
         return json({status:"ok",reservations:publicOpen(env),siteKey:publicOpen(env)?env.TURNSTILE_SITE_KEY:null,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
       }catch{return json({error:"planning_unavailable"},502);}
+    }
+    if(url.pathname==="/admin/convention-preview"){
+      if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
+      if(request.method!=="POST")return json({error:"method_not_allowed"},405);
+      const auth=await authorize(request);if(auth!==200)return json({error:"unauthorized"},auth);
+      const claims=object(request.headers.get("Authorization").slice(7).split(".")[1]);
+      if(!["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8"].includes(claims.oid))return json({error:"forbidden"},403);
+      try{
+        const raw=await request.text();if(raw.length>100)return json({error:"invalid_input"},400);
+        const b=JSON.parse(raw);if(!["BTS","CTM"].includes(b?.campus))return json({error:"invalid_input"},400);
+        const g=await businessGraph(env),pdf=await previewConvention(env,g,b.campus==="CTM");
+        const h=new Headers(headers);h.set("Content-Type","application/pdf");h.set("Content-Disposition",'attachment; filename="RECETTE-'+b.campus+'.pdf"');h.set("Cache-Control","no-store");return new Response(pdf,{headers:h});
+      }catch(e){const code=/^(template_[a-z0-9_]+|conversion_[a-z0-9_]+|upload_[a-z0-9_]+|recipe_cleanup_failed)$/.test(e?.message||"")?e.message:"preview_failed";return json({error:code},502);}
     }
     if(["/admin/candidate","/admin/convention-generate","/admin/convention-download"].includes(url.pathname)){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
