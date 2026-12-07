@@ -141,3 +141,20 @@ export async function downloadRecipe(env,g,row){
  if(new TextDecoder().decode(new Uint8Array(pdf,0,Math.min(5,pdf.byteLength)))!=="%PDF-")throw Error("download_not_pdf");
  return {pdf,filename:friendlyName(row)};
 }
+
+// Authenticated diagnostic: fixed fictitious data, no reservation or mail.
+export async function previewConvention(env,g,ctm){
+ const values={Etablissement:"ETABLISSEMENT FICTIF - RECETTE",AdresseEtablissement:"Adresse fictive",TelephoneEtablissement:"0000000000",CiviliteChef:"Madame",ChefEtablissement:"TEST",Civilite:"Madame",Nom:"RECETTE",Prenom:"Camille",DateNaissance:"01/01/2008",Terminale:"Terminale générale",Telephone:"0000000000",Email:"recette@example.invalid",DateImmersion:"15/01/2027",IntituleFormation:ctm?"BTS MCO - TEST":"BTS Tourisme - TEST",DateRedaction:"07/12/2026 - RECETTE"};
+ const template=await readBytes(path(env,"Modeles",ctm?"Convention-CTM-Modele-Recette.bin":"Convention-Initial-Modele-Recette.bin"),g.token,"template");
+ const docx=await fillStoredDocx(template,values,ctm);
+ const filename="RECETTE-"+crypto.randomUUID()+".docx";
+ const item=await upload(env,g.token,filename,docx,"application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+ try{
+ const pdf=await readBytes(base(env)+"/items/"+encodeURIComponent(item.id)+"/content?format=pdf",g.token,"conversion");
+ if(new TextDecoder().decode(new Uint8Array(pdf,0,Math.min(5,pdf.byteLength)))!=="%PDF-")throw Error("conversion_not_pdf");
+ return pdf;
+ }finally{
+ const deleted=await fetch(base(env)+"/items/"+encodeURIComponent(item.id),{method:"DELETE",headers:headers(g.token),redirect:"manual"});
+ if(!deleted.ok)throw Error("recipe_cleanup_failed");
+ }
+}
