@@ -1,5 +1,8 @@
 import { generateRecipe, downloadRecipe } from "./conventions.js";
 const CLASS_SEED=[["CG1","CG 1","BTS Comptabilité et Gestion","2026-12-10 2027-01-07 2027-01-14 2027-01-21 2027-01-28 2027-02-04 2027-02-11 2027-02-18 2027-02-25 2027-03-04 2027-03-11"],["SAM1","SAM 1","BTS AMRH (ex-SAM)","2026-12-11 2026-12-18 2027-01-08 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"],["MCO1","MCO 1","BTS MCO","2026-12-15 2027-01-05 2027-01-12 2027-02-02 2027-02-09 2027-02-16 2027-02-23 2027-03-02 2027-03-09"],["NDRC1","NDRC 1","BTS NDRC","2027-01-06 2027-01-13 2027-01-20 2027-02-03 2027-02-10 2027-02-17 2027-02-24 2027-03-03 2027-03-10"],["TOA1","TOA 1","BTS Tourisme","2026-12-18 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"],["TOB1","TOB 1","BTS Tourisme","2026-12-18 2027-01-15 2027-01-22 2027-01-29 2027-02-05 2027-02-12 2027-02-19 2027-02-26 2027-03-05"]];
+// Temporary review lock: no public writes or mail until privacy review is complete.
+const PRIVACY_REVIEW_LOCK=true;
+const publicOpen=env=>!PRIVACY_REVIEW_LOCK&&env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY;
 const LIST_IDS={Formations:"76ea6394-cee3-405d-b67c-92fcfbb0c718",Disponibilites:"b92a4618-af9f-4e19-aae9-d68f8b0730f9",Reservations:"9da020ad-1265-43bd-b611-6e8c209908a4"};
 async function businessGraph(env){
  const response=await fetch("https://login.microsoftonline.com/"+encodeURIComponent(env.MS_TENANT_ID)+"/oauth2/v2.0/token",{method:"POST",body:new URLSearchParams({client_id:env.MS_CLIENT_ID,client_secret:env.MS_CLIENT_SECRET,scope:"https://graph.microsoft.com/.default",grant_type:"client_credentials"})});
@@ -228,7 +231,7 @@ const handler = {
         const limit=cutoff();
         const active=classes.filter(c=>c.Actif===true&&["Voie scolaire","Apprentissage"].includes(c.Voie));
         const allowed=new Set(active.map(c=>c.FormationID));
-        return json({status:"ok",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY,siteKey:env.PUBLIC_BOOKING_ENABLED==="true"?env.TURNSTILE_SITE_KEY||null:null,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
+        return json({status:"ok",reservations:publicOpen(env),siteKey:publicOpen(env)?env.TURNSTILE_SITE_KEY:null,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
       }catch{return json({error:"planning_unavailable"},502);}
     }
     if(["/admin/candidate","/admin/convention-generate","/admin/convention-download"].includes(url.pathname)){
@@ -276,7 +279,7 @@ const handler = {
     if(url.pathname === "/public/booking"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
-      if(env.PUBLIC_BOOKING_ENABLED!=="true"||!env.TURNSTILE_SECRET_KEY||!env.TURNSTILE_SITE_KEY)return json({error:"registration_closed"},503);
+      if(!publicOpen(env))return json({error:"registration_closed"},503);
       try{
         const raw=await request.text();if(raw.length>12000)return json({error:"invalid_input"},400);
         let b;try{b=JSON.parse(raw);}catch{return json({error:"invalid_input"},400);}
@@ -625,7 +628,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"1.1.2",status:"ok",mode:"production-ready",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"1.2.0",status:"ok",mode:PRIVACY_REVIEW_LOCK?"review":"production-ready",reservations:publicOpen(env)});
     return json({error:"not_found"},404);
   }
 };
