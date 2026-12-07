@@ -247,37 +247,22 @@ async function showPlanning(token){
  const tabs=el("div");tabs.className="toolbar";for(const [m,t] of [["overview","Tableau de bord"],["calendar","Par classe"],["global","Vue globale"],["classes","Formations et classes"],["reservations","Réservations"],["communication","Communication"]])tabs.append(btn(t,()=>{mode=m;render();}));tabs.append(btn("Actualiser",async()=>{try{await load();render();}catch(e){feedback.textContent=e.message;}}));
  select.onchange=render;feedback.setAttribute("role","status");
  panel.append(el("h2","Gestion des immersions"),summary,tabs,select,nav,content,editor,feedback);
- try{
-   const payload=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
-   const oid=JSON.parse(atob(payload.padEnd(Math.ceil(payload.length/4)*4,"="))).oid;
-   if(["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8","9b898e2c-8a06-4ed8-8aa2-2464061c7cad"].includes(oid)){
-     const recipe=el("details"),campus=el("select"),msg=el("p");msg.setAttribute("role","status");
-     for(const [id,label] of [["BTS","BTS — Campus Initial"],["CTM","CTM — Campus Alternance"]]){const opt=el("option",label);opt.value=id;campus.append(opt);}
-     const test=btn("Générer une convention de test",async()=>{
-       if(busy)return;busy=true;test.disabled=true;campus.disabled=true;msg.textContent="Génération du PDF fictif…";
-       try{
-         const res=await fetch(endpoint+"/admin/convention-preview",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({campus:campus.value}),cache:"no-store"});
-         if(!res.ok){const d=await res.json();throw Error(d.error||res.status);}
-         const blob=await res.blob();if(!blob.size||blob.type!=="application/pdf")throw Error("PDF invalide");
-         const url=URL.createObjectURL(blob),a=el("a");a.href=url;a.download="RECETTE-"+campus.value+".pdf";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);msg.textContent="PDF de recette téléchargé. Aucun mail ni réservation.";
-       }catch(e){msg.textContent="Échec de la recette : "+e.message;}finally{busy=false;test.disabled=false;campus.disabled=false;}
-     });
-     recipe.append(el("summary","Recette des conventions"),el("p","Données fictives, aucune réservation, aucun mail. Le DOCX temporaire est supprimé après conversion."),field("Campus",campus),test,msg);panel.prepend(recipe);
-   }
- }catch{}
-
- try{
-   const pending=await call("/admin/cleanup-tests",{confirm:false});
-   if(pending.count>0){
-     const cleanupBox=el("div"),cleanupStatus=el("p");cleanupBox.className="comm-preview";
-     const clean=btn("Supprimer les inscriptions fictives",async()=>{
-       if(busy||!confirm("Supprimer uniquement les "+pending.count+" réservations de recette et leurs documents associés ?"))return;
-       busy=true;clean.disabled=true;
-       try{const d=await call("/admin/cleanup-tests",{confirm:true});cleanupStatus.textContent=d.removed+" inscriptions fictives et "+d.files+" documents supprimés.";await load();render();clean.remove();}
-       catch(e){cleanupStatus.textContent=e.message;clean.disabled=false;}finally{busy=false;}
-     });
-     cleanupBox.append(el("p",pending.count+" inscriptions de recette à nettoyer avant ouverture."),clean,cleanupStatus);panel.prepend(cleanupBox);
-   }
- }catch(e){feedback.textContent="Vérification du nettoyage : "+e.message;}
+ const demo=el("div"),demoActions=el("div"),demoStatus=el("p");demo.className="comm-preview";demoActions.className="toolbar";demoStatus.setAttribute("role","status");
+ const demoButtons=[];
+ for(const [campus,person] of [["BTS","Yoann QUITAUD"],["CTM","Christelle VALLA"]]){
+   const b=btn("Tester les mails "+campus,async()=>{
+     if(busy||!confirm("Envoyer à "+person+" les deux mails de démonstration (confirmation et convention PDF fictive) ?"))return;
+     busy=true;for(const x of demoButtons)x.disabled=true;demoStatus.textContent="Préparation des mails de démonstration…";
+     try{
+       const res=await fetch(endpoint+"/admin/mail-preview",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({campus}),cache:"no-store"});
+       const d=await res.json();
+       if(!res.ok){demoStatus.textContent="Envoi non confirmé ou partiel ("+(d.accepted??0)+" accepté(s) par Graph). Vérifiez la boîte de réception avant de relancer. "+(d.error||"");return;}
+       demoStatus.textContent="Les deux mails de démonstration ont été acceptés par Microsoft Graph pour "+person+". Vérifiez la réception.";
+     }catch(e){demoStatus.textContent="Envoi incertain. Vérifiez la boîte de réception avant de relancer.";}
+     finally{busy=false;for(const x of demoButtons)x.disabled=false;}
+   });demoButtons.push(b);demoActions.append(b);
+ }
+ demo.append(el("h3","Aperçu des mails envoyés aux candidats"),el("p","Recevez un exemple de confirmation et de convention PDF avec des données fictives. BTS : Yoann QUITAUD. CTM : Christelle VALLA. Aucune inscription ni place consommée."),demoActions,demoStatus);
+ panel.prepend(demo);
  try{await load();render();}catch(e){feedback.textContent=e.message;}
 }
