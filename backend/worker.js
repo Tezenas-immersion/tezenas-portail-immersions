@@ -234,18 +234,30 @@ const handler = {
         return json({status:"ok",reservations:publicOpen(env),siteKey:publicOpen(env)?env.TURNSTILE_SITE_KEY:null,classes:active.map(c=>({id:c.FormationID,title:c.Intitule,label:c.Niveau,order:c.Ordre,way:c.Voie})),slots:slots.filter(s=>allowed.has(s.FormationID)&&s.Ouvert===true&&/^\d{4}-\d{2}-\d{2}$/.test(s.DateImmersion)&&s.DateImmersion>limit&&Number.isInteger(s.Capacite)&&s.Capacite>0).map(s=>({classId:s.FormationID,date:s.DateImmersion,capacity:s.Capacite,remaining:remaining(s,rows)}))});
       }catch{return json({error:"planning_unavailable"},502);}
     }
-    if(url.pathname==="/admin/convention-preview"){
+    if(url.pathname==="/admin/mail-preview"){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
-      const auth=await authorize(request);if(auth!==200)return json({error:"unauthorized"},auth);
-      const claims=object(request.headers.get("Authorization").slice(7).split(".")[1]);
-      if(!["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8","9b898e2c-8a06-4ed8-8aa2-2464061c7cad"].includes(claims.oid))return json({error:"forbidden"},403);
+      const auth=await authorize(request);if(auth!==200)return json({error:"forbidden"},auth);
+      let accepted=0;
       try{
         const raw=await request.text();if(raw.length>100)return json({error:"invalid_input"},400);
-        const b=JSON.parse(raw);if(!["BTS","CTM"].includes(b?.campus))return json({error:"invalid_input"},400);
-        const g=await businessGraph(env),pdf=await previewConvention(env,g,b.campus==="CTM");
-        const h=new Headers(headers);h.set("Content-Type","application/pdf");h.set("Content-Disposition",'attachment; filename="RECETTE-'+b.campus+'.pdf"');h.set("Cache-Control","no-store");return new Response(pdf,{headers:h});
-      }catch(e){const code=/^(template_[a-z0-9_]+|conversion_[a-z0-9_]+|upload_[a-z0-9_]+|recipe_cleanup_failed)$/.test(e?.message||"")?e.message:"preview_failed";return json({error:code},502);}
+        let b;try{b=JSON.parse(raw);}catch{return json({error:"invalid_input"},400);}
+        if(!["BTS","CTM"].includes(b?.campus))return json({error:"invalid_input"},400);
+        const ctm=b.campus==="CTM",to=ctm?"c.valla@groupetezenas.org":"y.quitaud@tezenas.org";
+        const g=await businessGraph(env),settings=await getComm(env,g);
+        const row={Voie:ctm?"Apprentissage":"Voie scolaire",Prenom:"Camille",Nom:"RECETTE",IntituleFormation:ctm?"BTS MCO - TEST":"BTS Tourisme - TEST",FormationID:ctm?"ALT - MCO":"TOA 1",DateImmersion:"2027-01-15",ReservationID:"DEMONSTRATION"};
+        const pdf=await previewConvention(env,g,ctm);
+        if(pdf.byteLength>2500000)throw Error("attachment_too_large");
+        let binary="";const bytes=new Uint8Array(pdf);for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+        for(const type of ["confirmation","convention"]){
+          const mail=mailText(settings,type,row);
+          mail.subject="[DEMONSTRATION] "+mail.subject;
+          const response=await fetch("https://graph.microsoft.com/v1.0/users/"+encodeURIComponent("Tezenas-immersion@tezenas.org")+"/sendMail",{method:"POST",headers:{Authorization:"Bearer "+g.token,"Content-Type":"application/json"},body:JSON.stringify({message:{...mail,toRecipients:[{emailAddress:{address:to}}],...(type==="convention"?{attachments:[{"@odata.type":"#microsoft.graph.fileAttachment",name:"DEMONSTRATION-"+b.campus+".pdf",contentType:"application/pdf",contentBytes:btoa(binary)}]}:{})},saveToSentItems:true})});
+          if(response.status!==202)return json({error:"mail_preview_failed",accepted,graphHttp:response.status},502);
+          accepted++;
+        }
+        return json({status:"ok",accepted,recipient:to});
+      }catch(e){return json({error:"mail_preview_uncertain",accepted},502);}
     }
     if(["/admin/candidate","/admin/convention-generate","/admin/convention-download"].includes(url.pathname)){
       if(request.method==="OPTIONS")return new Response(null,{status:204,headers});
@@ -682,7 +694,7 @@ export class MutationGate {
 export default {
   async fetch(request,env){
     const url=new URL(request.url);
-    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/public/booking","/admin/convention-generate","/admin/convention-retry","/admin/import-ctm","/admin/rename-ctm","/admin/communication","/admin/cleanup-tests"].includes(url.pathname);
+    const write=request.method==="POST"&&["/admin/change","/admin/reservation-change","/public/booking","/admin/convention-generate","/admin/convention-retry","/admin/import-ctm","/admin/rename-ctm","/admin/communication","/admin/cleanup-tests","/admin/mail-preview"].includes(url.pathname);
     if(request.method==="POST"&&url.pathname==="/diagnostic/graph"&&(url.searchParams.has("importClass")||url.searchParams.has("init")))return new Response(JSON.stringify({error:"bootstrap_disabled"}),{status:403,headers:{"Content-Type":"application/json"}});
     if(write){
       if(!env.MUTATION_GATE)return new Response(JSON.stringify({error:"mutation_gate_unavailable"}),{status:503,headers:{"Content-Type":"application/json","Access-Control-Allow-Origin":"https://tezenas-immersion.github.io"}});
