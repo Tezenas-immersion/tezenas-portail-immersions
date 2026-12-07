@@ -52,7 +52,7 @@ async function showPlanning(token){
  const endpoint=api.replace("/admin/session","");
  async function call(path,body){
    const response=await fetch(endpoint+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:"no-store"});
-   const d=await response.json();if(!response.ok)throw Error(response.status===401||response.status===403?"Session expirée ou accès refusé : reconnectez-vous.":({conflict:"Une modification concurrente a été détectée. Actualisez le calendrier.",capacity_below_bookings:"Capacité inférieure au nombre d’inscrits.",past_date:"Impossible de modifier une date passée.",duplicate_class:"Cette classe existe déjà.",duplicate_slot:"Doublon détecté dans le planning."}[d.error]||"Erreur d’enregistrement ou de lecture : "+response.status));return d;
+   const d=await response.json();if(!response.ok)throw Error(response.status===401||response.status===403?"Session expirée ou accès refusé : reconnectez-vous.":({conflict:"Une modification concurrente a été détectée. Actualisez le calendrier.",capacity_below_bookings:"Capacité inférieure au nombre d’inscrits.",confirmation_not_accepted:"Le mail de confirmation n’a pas été accepté. Vérifiez la messagerie.",send_uncertain:"Envoi incertain : vérifiez la messagerie avant toute relance.",past_date:"Impossible de modifier une date passée.",duplicate_class:"Cette classe existe déjà.",duplicate_slot:"Doublon détecté dans le planning."}[d.error]||"Erreur d’enregistrement ou de lecture : "+response.status));return d;
  }
  async function load(){
    const old=select.value;data=await call("/admin/planning");
@@ -86,9 +86,9 @@ async function showPlanning(token){
      const area=el("div","Chargement des réglages…");content.append(area);
      call("/admin/communication").then(d=>{
        if(!area.isConnected)return;area.replaceChildren();let revision=d.revision;
-       const fields={},specs=[["welcome","Texte libre affiché sous le visuel",4000,5],["confirmationSubject","Objet du mail de confirmation",180,0],["confirmationBody","Contenu du mail de confirmation",4000,9],["conventionSubject","Objet du mail de transmission de la convention",180,0],["conventionBody","Contenu du mail de transmission de la convention",4000,9]];
+       const fields={},specs=[["welcome","Texte libre affiché sous le visuel",4000,5],["confirmationSubject","Objet du mail de confirmation",180,0],["confirmationBody","Contenu du mail de confirmation",4000,9],["conventionSubject","Objet du mail de transmission de la convention",180,0],["conventionBody","Contenu du mail de transmission de la convention",4000,9],["copiesBTS","Destinataires en copie — BTS voie scolaire",4000,3],["copiesCTM","Destinataires en copie — CTM alternance",4000,3]];
        const preview=el("div"),status=el("p");status.setAttribute("role","status");preview.className="comm-preview";
-       area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est adressé au candidat ou au parent (adresse du formulaire), après acceptation de la confirmation et génération du PDF."));
+       area.append(el("h3","Communication du portail"),el("p","Les textes sont communs aux deux campus. Ils sont enregistrés dans SharePoint. Le mail de convention est adressé au candidat ou au parent (adresse du formulaire), uniquement après validation humaine de la réservation et génération du PDF."));
        let activeBody=null;
        const vars=el("div");vars.className="toolbar";
        for(const k of ["prenom","nom","formation","campus","date","reference","classe","adresse","telephone"]){const b=btn("{{"+k+"}}",()=>{const n=activeBody||fields.confirmationBody;if(!n)return;n.setRangeText("{{"+k+"}}",n.selectionStart??n.value.length,n.selectionEnd??n.value.length,"end");n.focus();showPreview();});vars.append(b);}
@@ -98,15 +98,16 @@ async function showPlanning(token){
        for(const [key,label,max,rows] of specs){
          if(key==="confirmationSubject")area.append(el("h3","Mail de confirmation du rendez-vous"),el("p","Cliquez dans un objet ou un contenu, puis insérez une variable automatique."),vars);
          if(key==="conventionSubject")area.append(el("h3","Mail de transmission de la convention"));
-         const n=rows?el("textarea"):inp("text","");if(rows)n.rows=rows;n.value=d.settings[key];n.maxLength=max;n.required=key!=="welcome";fields[key]=n;
-         if(key!=="welcome")n.addEventListener("focus",()=>{activeBody=n;});
+         if(key==="copiesBTS")area.append(el("h3","Destinataires internes des deux mails"),el("p","Séparez les adresses par un point-virgule, une virgule ou un retour à la ligne. Les destinataires sont en copie cachée (CCI). Laissez vide pour ne pas envoyer de copie. Attention : les conventions contiennent des données personnelles ; utilisez uniquement des destinataires habilités."));
+         const n=rows?el("textarea"):inp("text","");if(rows)n.rows=rows;n.value=d.settings[key];n.maxLength=max;n.required=key!=="welcome"&&!key.startsWith("copies");fields[key]=n;
+         if(key!=="welcome"&&!key.startsWith("copies"))n.addEventListener("focus",()=>{activeBody=n;});
          n.addEventListener("input",showPreview);area.append(field(label,n));
        }
        const saveButton=btn("Enregistrer les textes et modèles",async()=>{
          if(busy||!Object.values(fields).every(n=>n.reportValidity()))return;
          if(!confirm("Publier le texte d’accueil et enregistrer les modèles de mails ? Aucun mail ne sera envoyé maintenant."))return;
          busy=true;saveButton.disabled=true;status.textContent="Enregistrement…";
-         try{const response=await fetch(endpoint+"/admin/communication",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({revision,settings:Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]))}),cache:"no-store"});const result=await response.json();if(!response.ok)throw Error(result.error==="conflict"?"Un autre administrateur a modifié les textes. Rechargez cet onglet avant de recommencer.":result.error==="communication_variable"?"Une variable inconnue est présente dans un modèle.":result.error||response.status);revision=result.revision;status.textContent="Textes enregistrés. Le portail public affichera le nouveau texte après actualisation.";}
+         try{const response=await fetch(endpoint+"/admin/communication",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({revision,settings:Object.fromEntries(Object.entries(fields).map(([k,n])=>[k,n.value]))}),cache:"no-store"});const result=await response.json();if(!response.ok)throw Error(result.error==="conflict"?"Un autre administrateur a modifié les textes. Rechargez cet onglet avant de recommencer.":result.error==="communication_variable"?"Une variable inconnue est présente dans un modèle.":result.error==="communication_addresses"?"Adresse de copie invalide ou plus de 20 destinataires par campus.":result.error||response.status);revision=result.revision;status.textContent="Textes enregistrés. Le portail public affichera le nouveau texte après actualisation.";}
          catch(e){status.textContent="Échec : "+e.message;}finally{busy=false;saveButton.disabled=false;}
        });
        area.append(saveButton,status,el("h3","Aperçu avec un candidat fictif"),preview);showPreview();
@@ -144,11 +145,11 @@ async function showPlanning(token){
        const unique=xs=>[...new Set(xs.filter(Boolean))].sort().map(x=>[x,x]);
        options(campus,unique(d.rows.map(r=>r.way)),"Tous campus");options(formation,unique(d.rows.map(r=>r.formation)),"Toutes formations");
        options(classe,data.classes.map(c=>[c.FormationID,c.Niveau+" — "+c.Intitule]),"Toutes classes");options(year,unique(d.rows.map(r=>r.year)),"Toutes années");
-       options(state,[["active","Actives"],["cancelled","Annulées"]],"Tous statuts");
+       options(state,[["Validee","Validé"],["En attente","En attente"],["Annulee","Annulé"]],"Tous statuts");
        options(kind,[["real","Réelles"]],"Réelles");kind.value="real";
        const isCancelled=r=>["annule","annulee","annulé","annulée","cancelled"].includes(String(r.statut).toLowerCase());
        const fold=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
-       const matches=r=>(!search.value||fold(r.nom+" "+r.prenom+" "+r.email).includes(fold(search.value)))&&(!campus.value||r.way===campus.value)&&(!formation.value||r.formation===formation.value)&&(!classe.value||r.classe===classe.value)&&(!year.value||r.year===year.value)&&(!state.value||(state.value==="cancelled")===isCancelled(r))&&(!kind.value||(kind.value==="test")===r.test)&&(!from.value||r.date>=from.value)&&(!to.value||r.date<=to.value);
+       const matches=r=>(!search.value||fold(r.nom+" "+r.prenom+" "+r.email).includes(fold(search.value)))&&(!campus.value||r.way===campus.value)&&(!formation.value||r.formation===formation.value)&&(!classe.value||r.classe===classe.value)&&(!year.value||r.year===year.value)&&(!state.value||state.value===r.statut)&&(!kind.value||(kind.value==="test")===r.test)&&(!from.value||r.date>=from.value)&&(!to.value||r.date<=to.value);
        for(const [l,n] of [["Recherche",search],["Campus",campus],["Formation",formation],["Classe",classe],["Année scolaire",year],["Statut",state],["Du",from],["Au",to]])filters.append(field(l,n));
        area.append(filters);
        const count=el("p"),exportBar=el("div");exportBar.className="toolbar";area.append(count,exportBar);
@@ -176,7 +177,7 @@ async function showPlanning(token){
        for(const t of ["Candidat","Formation / classe","Date","État","Convention","Mail","Action"])head.append(el("th",t));table.append(head);
        const refreshRows=()=>{for(const row of Array.from(table.querySelectorAll("tr")).slice(1))row.remove();const rows=selected();count.textContent=rows.length?rows.length+" dossier(s) correspondant aux filtres":"Aucune réservation correspondant aux filtres.";excel.disabled=!rows.length;archive.disabled=!rows.some(r=>r.hasPdf);for(const r of rows.sort((a,b)=>String(a.date).localeCompare(String(b.date)))){
          const tr=el("tr");
-         for(const t of [r.prenom+" "+r.nom,r.formation+" / "+classLabel(r),dateFR(r.date),isCancelled(r)?"Annulée":r.test?"Recette":r.statut,r.convention==="PDF accepte Graph"?"PDF accepté par Graph":r.convention||"—",r.mail==="Accepte Graph"?"Accepté par Graph":r.mail||"—"])tr.append(el("td",t));
+         for(const t of [r.prenom+" "+r.nom,r.formation+" / "+classLabel(r),dateFR(r.date),isCancelled(r)?"Annulé":r.test?"Recette":r.statut==="Validee"?"Validé":"En attente",r.convention==="PDF accepte Graph"?"PDF accepté par Graph":r.convention||"—",r.mail==="Accepte Graph"?"Accepté par Graph":r.mail||"—"])tr.append(el("td",t));
          const td=el("td"),cancel=btn("Annuler",async()=>{if(busy||!confirm("Annuler cette réservation et libérer la place ?"))return;busy=true;try{await call("/admin/reservation-change",{action:"cancel",id:r.id,etag:r.etag});feedback.textContent="Réservation annulée.";render();}catch(e){feedback.textContent=e.message;}finally{busy=false;}});
          cancel.disabled=["annule","annulee","annulé","annulée","cancelled"].includes(String(r.statut).toLowerCase());td.append(cancel);
          const details=btn("Fiche candidat",async()=>{if(busy)return;busy=true;try{
@@ -185,12 +186,6 @@ async function showPlanning(token){
            editor.scrollIntoView({block:"nearest"});
          }catch(e){feedback.textContent=e.message;}finally{busy=false;}});
          td.append(details);
-         if(r.id.startsWith("IMM-")&&r.statut==="Confirmee"&&r.convention!=="Non applicable"){
-           const generate=btn("Générer la convention",async()=>{if(busy||!confirm("Générer la convention non signée dans SharePoint ? Aucun mail ne sera envoyé."))return;busy=true;generate.disabled=true;generate.textContent="Génération en cours…";feedback.textContent="Génération Word et PDF en cours…";
-             try{const res=await fetch(endpoint+"/admin/convention-generate",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent="Convention de recette générée et enregistrée dans SharePoint.";render();}
-             catch(e){feedback.textContent="Génération : "+e.message;alert("Génération : "+e.message);}finally{busy=false;generate.disabled=false;generate.textContent="Générer la convention";}
-           });td.append(generate);
-         }
          if(["Generee","PDF accepte Graph","PDF envoi incertain","PDF echec"].includes(r.convention)){
            const download=btn("Télécharger PDF",async()=>{if(busy)return;busy=true;try{
              const res=await fetch(endpoint+"/admin/convention-download?id="+encodeURIComponent(r.id),{headers:{Authorization:"Bearer "+token},cache:"no-store"});
@@ -199,11 +194,20 @@ async function showPlanning(token){
              const url=URL.createObjectURL(blob);const a=el("a");a.href=url;a.download=res.headers.get("Content-Disposition")?.match(/filename="([A-Za-z0-9_.-]+)"/)?.[1]||"Convention.pdf";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
            }catch(e){feedback.textContent=e.message;}finally{busy=false;}});td.append(download);
          }
-         if(r.id.startsWith("IMM-")&&r.statut==="Confirmee"&&["En attente","Modele alternance indisponible","Generee","PDF echec"].includes(r.convention)){
-           const send=btn("Traiter la convention",async()=>{if(busy||!confirm("Générer si nécessaire et envoyer le PDF à l’adresse renseignée du candidat, après confirmation ?"))return;busy=true;send.disabled=true;send.textContent="Traitement en cours…";
-             try{const res=await fetch(endpoint+"/admin/convention-send-test",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({id:r.id}),cache:"no-store"});const d=await res.json();if(!res.ok)throw Error(d.error||res.status);feedback.textContent=d.convention;render();}
-             catch(e){feedback.textContent="Convention : "+e.message;alert(feedback.textContent);}finally{busy=false;send.disabled=false;}
-           });td.append(send);
+         if(r.id.startsWith("IMM-")&&!isCancelled(r)){
+           const check=inp("checkbox","");check.checked=r.statut==="Validee";check.disabled=check.checked||r.convention==="PDF envoi incertain";
+           const approve=async()=>{
+             if(busy){check.checked=r.statut==="Validee";return;}
+             if(!confirm("Valider cette inscription et envoyer la convention au candidat et aux destinataires configurés ?")){check.checked=r.statut==="Validee";return;}
+             busy=true;check.disabled=true;feedback.textContent="Validation et traitement de la convention…";
+             try{const result=await call("/admin/reservation-change",{action:"approve",id:r.id,etag:r.etag});feedback.textContent="Convention : "+result.convention;render();}
+             catch(e){feedback.textContent="Validation : "+e.message;check.checked=r.statut==="Validee";check.disabled=check.checked;alert(feedback.textContent);}
+             finally{busy=false;}
+           };
+           check.onchange=approve;td.append(field("Validé",check));
+           if(r.statut==="Validee"&&r.convention!=="PDF accepte Graph"&&r.convention!=="PDF envoi incertain")td.append(btn("Relancer la convention",approve));
+           if(r.convention==="PDF envoi incertain")td.append(el("p","Envoi incertain : vérifier la messagerie avant toute reprise."));
+           if(r.statut==="En attente"&&r.mail!=="Accepte Graph")td.append(el("p","Confirmation non acceptée : vérifier la messagerie."));
          }
          tr.append(td);table.append(tr);
        }
