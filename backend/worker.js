@@ -130,7 +130,11 @@ function mailText(settings,type,row){
  const date=String(row.DateImmersion||"").split("-").reverse().join("/");
  const values={adresse:row.Voie==="Apprentissage"?"31 boulevard Alfred de Musset, Saint-Étienne":"5 rue Lamartine, 42000 Saint-Étienne",telephone:row.Voie==="Apprentissage"?"04 77 79 14 08":"04 77 92 36 27",prenom:row.Prenom,nom:row.Nom,formation:row.IntituleFormation,campus,date,reference:row.ReservationID,classe:row.FormationID};
  const render=t=>t.replace(/\{\{([^{}]+)\}\}/g,(_,k)=>String(values[k]??""));
- return {subject:render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"Text",content:render(settings[type+"Body"])}};
+ const esc=t=>String(t).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+ const title=type==="confirmation"?"Confirmation de votre inscription":"Votre convention d’immersion";
+ const body=esc(render(settings[type+"Body"])).replace(/\r\n?/g,"\n").split(/\n{2,}/).map(p=>'<p style="margin:0 0 16px;line-height:1.55;overflow-wrap:anywhere">'+p.replace(/\n/g,"<br>")+'</p>').join("");
+ const html='<html><body style="margin:0;background:#f3f6fa;font-family:Arial,sans-serif;color:#102c6b"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f6fa"><tr><td align="center" style="padding:24px 12px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff;border:1px solid #dce5ed"><tr><td bgcolor="#102c6b" style="padding:24px;color:#ffffff;border-bottom:5px solid #a5cf38"><div style="font-size:30px;font-weight:bold;color:#ffffff">Immers’Tez</div><div style="font-size:17px;color:#ffffff;margin-top:8px">'+title+'</div></td></tr><tr><td style="padding:24px;font-size:15px;color:#24374a">'+body+'</td></tr><tr><td bgcolor="#edf3fa" style="padding:16px 24px;font-size:12px;color:#526579">Groupe Tézenas du Montcel · '+esc(campus)+'<br><a href="https://tezenas.org/" style="color:#102c6b">Site officiel</a></td></tr></table></td></tr></table></body></html>';
+ return {subject:render(settings[type+"Subject"]).replace(/[\r\n]/g," ").slice(0,240),body:{contentType:"HTML",content:html}};
 }
 
 function allowedRecipeEmail(email){return typeof email==="string"&&email.length<=254&&(/^[a-z0-9.!#$%&'*+/=?^_+-]+@(groupetezenas\.org|tezenas\.org)$/.test(email)||email==="ludovic.lorito@trustteam.fr");}
@@ -621,7 +625,7 @@ const handler = {
     }
     if(request.method === "OPTIONS") return new Response(null,{status:204,headers});
     if(request.method !== "GET") return json({error:"method_not_allowed"},405);
-    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"1.1.0",status:"ok",mode:"production-ready",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY});
+    if(url.pathname === "/" || url.pathname === "/health") return json({service:"tezenas-immersions-api",version:"1.1.2",status:"ok",mode:"production-ready",reservations:env.PUBLIC_BOOKING_ENABLED==="true"&&!!env.TURNSTILE_SECRET_KEY&&!!env.TURNSTILE_SITE_KEY});
     return json({error:"not_found"},404);
   }
 };
