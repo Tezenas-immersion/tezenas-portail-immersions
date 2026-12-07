@@ -52,7 +52,7 @@ async function showPlanning(token){
  const endpoint=api.replace("/admin/session","");
  async function call(path,body){
    const response=await fetch(endpoint+path,{method:body?"POST":"GET",headers:{Authorization:"Bearer "+token,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:"no-store"});
-   const d=await response.json();if(!response.ok)throw Error(response.status===401||response.status===403?"Session expirée ou accès refusé : reconnectez-vous.":({conflict:"Une modification concurrente a été détectée. Actualisez le calendrier.",capacity_below_bookings:"Capacité inférieure au nombre d’inscrits.",confirmation_not_accepted:"Le mail de confirmation n’a pas été accepté. Vérifiez la messagerie.",send_uncertain:"Envoi incertain : vérifiez la messagerie avant toute relance.",past_date:"Impossible de modifier une date passée.",duplicate_class:"Cette classe existe déjà.",duplicate_slot:"Doublon détecté dans le planning."}[d.error]||"Erreur d’enregistrement ou de lecture : "+response.status));return d;
+   const d=await response.json();if(!response.ok)throw Error(response.status===401||response.status===403?"Session expirée ou accès refusé : reconnectez-vous.":({conflict:"Une modification concurrente a été détectée. Actualisez le calendrier.",capacity_below_bookings:"Capacité inférieure au nombre d’inscrits.",confirmation_not_accepted:"Le mail de confirmation n’a pas été accepté. Vérifiez la messagerie.",send_uncertain:"Envoi incertain : vérifiez la messagerie avant toute relance.",past_date:"Impossible de modifier une date passée.",duplicate_class:"Cette classe existe déjà.",class_has_reservations:"Suppression refusée : des réservations existent pour cette classe. Désactivez-la pour préserver les dossiers.",duplicate_slot:"Doublon détecté dans le planning."}[d.error]||"Erreur d’enregistrement ou de lecture : "+response.status));return d;
  }
  async function load(){
    const old=select.value;data=await call("/admin/planning");
@@ -73,10 +73,22 @@ async function showPlanning(token){
    const s=data.slots.find(x=>x.FormationID===id&&x.DateImmersion===date), cap=inp("number",s?.Capacite??2), open=inp("checkbox","");cap.min=1;cap.max=30;open.checked=s?s.Ouvert:true;
    editor.replaceChildren(el("h3",pretty(date)),field("Capacité prévue",cap),field("Journée ouverte",open),btn("Enregistrer",()=>save([{action:"day",id,date,capacity:Number(cap.value),open:open.checked,etag:s?._etag}])));editor.scrollIntoView({block:"nearest"});
  }
+ async function deleteClass(c){
+   if(busy||!confirm("Supprimer définitivement la classe "+c.Niveau+" et ses créneaux ? Les classes ayant des inscriptions sont protégées, sauf la recette Test-Ludo autorisée."))return;
+   busy=true;feedback.textContent="Suppression en cours…";
+   try{const d=await call("/admin/change",{action:"class-delete",id:c.FormationID,etag:c._etag});await load();render();feedback.textContent="Classe supprimée, "+d.removedSlots+" créneau(x) et "+d.removedReservations+" inscription(s) de recette retirés.";}
+   catch(e){feedback.textContent=e.message;alert(e.message);try{await load();render();}catch{}}
+   finally{busy=false;}
+ }
  function classEdit(c){
+   if(busy)return;
    const label=inp("text",c?.Niveau||""), title=inp("text",c?.Intitule||""), way=el("select"), active=inp("checkbox","");active.checked=c?c.Actif:true;
    for(const w of ["Voie scolaire","Apprentissage"]){const o=el("option",w);o.value=w;way.append(o);}if(c){way.value=c.Voie;way.disabled=true;}
    editor.replaceChildren(el("h3",c?"Modifier la classe":"Nouvelle classe"),field("Nom de classe",label),field("Intitulé public du BTS",title),field("Voie",way),field("Classe active",active),btn("Enregistrer la classe",()=>save([{action:"class",id:c?.FormationID,etag:c?._etag,label:label.value,title:title.value,way:way.value,active:active.checked}])));
+   editor.append(btn("Fermer",()=>editor.replaceChildren()));
+   if(c)editor.append(btn("Supprimer la classe",()=>deleteClass(c)));
+   editor.scrollIntoView({block:"start"});label.focus();
+
  }
  function render(){
    content.replaceChildren();editor.replaceChildren();month.textContent=view.toLocaleDateString("fr-FR",{month:"long",year:"numeric"});
@@ -143,7 +155,7 @@ async function showPlanning(token){
        const search=inp("search",""), campus=el("select"), formation=el("select"), classe=el("select"), year=el("select"), state=el("select"), kind=el("select"), from=inp("date",""), to=inp("date","");
        const options=(node,values,all)=>{node.append(el("option",all));node.firstChild.value="";for(const [value,label] of values){const o=el("option",label);o.value=value;node.append(o);}};
        const unique=xs=>[...new Set(xs.filter(Boolean))].sort().map(x=>[x,x]);
-       options(campus,unique(d.rows.map(r=>r.way)),"Tous campus");options(formation,unique(d.rows.map(r=>r.formation)),"Toutes formations");
+       options(campus,[["Voie scolaire","Initial — Voie scolaire"],["Apprentissage","Alternance — CTM"]],"Tous campus");options(formation,unique([...data.classes.map(c=>c.Intitule),...d.rows.map(r=>r.formation)]),"Toutes formations");
        options(classe,data.classes.map(c=>[c.FormationID,c.Niveau+" — "+c.Intitule]),"Toutes classes");options(year,unique(d.rows.map(r=>r.year)),"Toutes années");
        options(state,[["Validee","Validé"],["En attente","En attente"],["Annulee","Annulé"]],"Tous statuts");
        options(kind,[["real","Réelles"]],"Réelles");kind.value="real";
@@ -215,7 +227,7 @@ async function showPlanning(token){
        
      }).catch(e=>{area.replaceChildren(el("p",e.message));});return;
    }
-   if(mode==="classes"){for(const c of data.classes){const row=el("div");row.className="classrow";row.append(el("span",c.Niveau+" — "+c.Intitule+" · "+c.Voie+(c.Actif?"":" · inactive")),btn("Modifier",()=>classEdit(c)));content.append(row);}content.append(btn("Ajouter une classe",()=>classEdit(null)));return;}
+   if(mode==="classes"){for(const c of data.classes){const row=el("div");row.className="classrow";row.append(el("span",c.Niveau+" — "+c.Intitule+" · "+c.Voie+(c.Actif?"":" · inactive")),btn("Modifier",()=>classEdit(c)),btn("Supprimer",()=>deleteClass(c)));content.append(row);}content.append(btn("Ajouter une classe",()=>classEdit(null)));return;}
    if(mode==="global"){
      const wrap=el("div");wrap.className="tablewrap";const table=el("table"), head=el("tr");head.append(el("th","Classe"));for(let d=1;d<=days;d++)head.append(el("th",String(d)));table.append(head);
      for(const c of data.classes){const tr=el("tr");tr.append(el("th",c.Niveau));for(let d=1;d<=days;d++){const td=el("td"), date=dateAt(d), s=data.slots.find(x=>x.FormationID===c.FormationID&&x.DateImmersion===date), b=btn(s?.Ouvert?String(s.Capacite):"—",()=>editDay(c.FormationID,date));b.className=s?.Ouvert?"day open":"day";td.append(b);tr.append(td);}table.append(tr);}wrap.append(table);content.append(wrap);return;
