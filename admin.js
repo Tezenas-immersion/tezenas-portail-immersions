@@ -236,6 +236,25 @@ async function showPlanning(token){
  select.onchange=render;feedback.setAttribute("role","status");
  panel.append(el("h2","Gestion des immersions"),summary,tabs,select,nav,content,editor,feedback);
  try{
+   const payload=token.split(".")[1].replace(/-/g,"+").replace(/_/g,"/");
+   const oid=JSON.parse(atob(payload.padEnd(Math.ceil(payload.length/4)*4,"="))).oid;
+   if(["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8"].includes(oid)){
+     const recipe=el("details"),campus=el("select"),msg=el("p");msg.setAttribute("role","status");
+     for(const [id,label] of [["BTS","BTS — Campus Initial"],["CTM","CTM — Campus Alternance"]]){const opt=el("option",label);opt.value=id;campus.append(opt);}
+     const test=btn("Générer une convention de test",async()=>{
+       if(busy)return;busy=true;test.disabled=true;campus.disabled=true;msg.textContent="Génération du PDF fictif…";
+       try{
+         const res=await fetch(endpoint+"/admin/convention-preview",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({campus:campus.value}),cache:"no-store"});
+         if(!res.ok){const d=await res.json();throw Error(d.error||res.status);}
+         const blob=await res.blob();if(!blob.size||blob.type!=="application/pdf")throw Error("PDF invalide");
+         const url=URL.createObjectURL(blob),a=el("a");a.href=url;a.download="RECETTE-"+campus.value+".pdf";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);msg.textContent="PDF de recette téléchargé. Aucun mail ni réservation.";
+       }catch(e){msg.textContent="Échec de la recette : "+e.message;}finally{busy=false;test.disabled=false;campus.disabled=false;}
+     });
+     recipe.append(el("summary","Recette des conventions"),el("p","Données fictives, aucune réservation, aucun mail. Le DOCX temporaire est supprimé après conversion."),field("Campus",campus),test,msg);panel.prepend(recipe);
+   }
+ }catch{}
+
+ try{
    const pending=await call("/admin/cleanup-tests",{confirm:false});
    if(pending.count>0){
      const cleanupBox=el("div"),cleanupStatus=el("p");cleanupBox.className="comm-preview";
