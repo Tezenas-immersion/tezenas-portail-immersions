@@ -32,7 +32,7 @@ function cleanLayout(xml,ctm,signed=false){
       counts.rep++;
       const drawings=Array.from(p.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g),m=>m[0]).filter(r=>r.includes("TamponSignaturePugnet")&&r.includes("<w:drawing>"));
       if(signed&&drawings.length!==1)throw Error("template_fields");
-      const image=signed?para(drawings[0].replace(/<w:br\s*\/>/g,""),100):"";
+      const image=signed?para(drawings[0].replace(/\b(cx|cy)="(\d+)"/g,(_,axis,n)=>axis+'="'+Math.round(Number(n)*1.35)+'"').replace(/<w:br\s*\/>/g,""),100):"";
       const cell=(lines,stamp="")=>'<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+lines.map((l,i)=>para(run(l,i===0),i===lines.length-1?(stamp?0:900):0)).join("")+stamp+'</w:tc>';
       return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+cell(["Le chef d’établissement","du "+place,"Pascal PUGNET","Pour Ordre, "+rep],image)+cell(["Le proviseur / la proviseure du lycée","Le chef / La cheffe d’établissement"])+'</w:tr></w:tbl>';
    }
