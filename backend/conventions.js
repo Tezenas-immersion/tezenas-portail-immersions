@@ -9,7 +9,9 @@ const buffer=n=>{const a=new Uint8Array(n);return [a,new DataView(a.buffer)];};
 function concat(parts){const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let at=0;for(const p of parts){out.set(p,at);at+=p.length;}return out;}
 const CTM_HASH="12f5c97495086db71b127243b5b287b3be6235302813f7ce134c59bcd6908d6f";
 // Reflow the verified templates without changing stored model bytes.
-function cleanLayout(xml,ctm){
+const SIGNED_HASH="22ec105709ccf4d1bc402147fcf8755e3c57283ef2e2dee0a2c4e99184e2939e";
+const SIGNED_CTM_HASH="b12467abc31a430b13dbfd38d83a5bfc32fc94af81eaad071be37d84ef2b2369";
+function cleanLayout(xml,ctm,signed=false){
  const pRe=/<w:p(?:\s[^>]*)?>[\s\S]*?<\/w:p>/g;
  const textOf=p=>Array.from(p.matchAll(/<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g),m=>m[1]).join("");
  const run=(t,bold=false)=>'<w:r><w:rPr>'+(bold?'<w:b/><w:bCs/>':'')+'<w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr><w:t xml:space="preserve">'+t+'</w:t></w:r>';
@@ -28,8 +30,11 @@ function cleanLayout(xml,ctm){
    if(t.startsWith("Pascal PUGNET")&&t.includes("cheffe")){counts.head++;return "";}
    if(t.startsWith("Pour Ordre,")&&t.includes(rep)){
       counts.rep++;
-      const cell=(lines)=>'<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+lines.map((l,i)=>para(run(l,i===0),i===lines.length-1?900:0)).join("")+'</w:tc>';
-      return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+cell(["Le chef d’établissement","du "+place,"Pascal PUGNET","Pour Ordre, "+rep])+cell(["Le proviseur / la proviseure du lycée","Le chef / La cheffe d’établissement"])+'</w:tr></w:tbl>';
+      const drawings=Array.from(p.matchAll(/<w:r(?:\s[^>]*)?>[\s\S]*?<\/w:r>/g),m=>m[0]).filter(r=>r.includes("TamponSignaturePugnet")&&r.includes("<w:drawing>"));
+      if(signed&&drawings.length!==1)throw Error("template_fields");
+      const image=signed?para(drawings[0].replace(/<w:br\s*\/>/g,""),100):"";
+      const cell=(lines,stamp="")=>'<w:tc><w:tcPr><w:tcW w:w="5000" w:type="dxa"/><w:vAlign w:val="top"/></w:tcPr>'+lines.map((l,i)=>para(run(l,i===0),i===lines.length-1?(stamp?0:900):0)).join("")+stamp+'</w:tc>';
+      return '<w:tbl><w:tblPr><w:tblW w:w="5000" w:type="pct"/><w:tblLayout w:type="fixed"/><w:tblBorders><w:top w:val="nil"/><w:left w:val="nil"/><w:bottom w:val="nil"/><w:right w:val="nil"/><w:insideH w:val="nil"/><w:insideV w:val="nil"/></w:tblBorders></w:tblPr><w:tblGrid><w:gridCol w:w="5000"/><w:gridCol w:w="5000"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>'+cell(["Le chef d’établissement","du "+place,"Pascal PUGNET","Pour Ordre, "+rep],image)+cell(["Le proviseur / la proviseure du lycée","Le chef / La cheffe d’établissement"])+'</w:tr></w:tbl>';
    }
    return p;
  });
@@ -40,7 +45,8 @@ function cleanLayout(xml,ctm){
 export async function fillStoredDocx(input,values,ctm=false){
  const bytes=new Uint8Array(input);
  const hash=Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes)),b=>b.toString(16).padStart(2,"0")).join("");
- if(hash!==(ctm?CTM_HASH:HASH))throw Error("template_integrity_"+bytes.length+"_"+hash+"_"+(bytes[0]===80&&bytes[1]===75?"zip":"nonzip"));
+ const signed=hash===(ctm?SIGNED_CTM_HASH:SIGNED_HASH);
+ if(!signed&&hash!==(ctm?CTM_HASH:HASH))throw Error("template_integrity_"+bytes.length+"_"+hash+"_"+(bytes[0]===80&&bytes[1]===75?"zip":"nonzip"));
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),entries=[];
  let p=0,filled=0;
  while(p+30<=bytes.length&&v.getUint32(p,true)===0x04034b50){
@@ -61,7 +67,7 @@ export async function fillStoredDocx(input,values,ctm=false){
          original=original.replace(before,after);
        }
      }
-     const xml=cleanLayout(original,ctm).replace(/CONVENTION\s*[—–-]\s*RECETTE\s*\/\s*NON SIGNÉE/g,"CONVENTION — NON SIGNÉE").replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
+     const xml=cleanLayout(original,ctm,signed).replace(/CONVENTION\s*[—–-]\s*RECETTE\s*\/\s*NON SIGNÉE/g,"CONVENTION — NON SIGNÉE").replace(/\[\[([A-Za-z]+)\]\]/g,(_,k)=>{
        if(!keys.includes(k)||seen.has(k)||typeof values[k]!=="string"||!values[k].trim())throw Error("template_fields");
        seen.add(k);return xmlEscape(values[k]);
      });
@@ -70,7 +76,7 @@ export async function fillStoredDocx(input,values,ctm=false){
    }
    entries.push({name,data,crc:checksum});p=start+size;
  }
- if(filled!==1||entries.length!==(ctm?31:19)||v.getUint32(p,true)!==0x02014b50)throw Error("template_zip");
+ if(filled!==1||entries.length!==((ctm?31:19)+(signed?1:0))||v.getUint32(p,true)!==0x02014b50)throw Error("template_zip");
  const local=[],central=[];let offset=0,centralSize=0;
  for(const e of entries){
    const [h,d]=buffer(30);
