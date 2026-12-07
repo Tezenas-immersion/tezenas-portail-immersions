@@ -29,16 +29,16 @@ function render(){
  $("selection").textContent=selected?course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+(bookingOpen?"":" — Les inscriptions ne sont pas encore ouvertes."):"";
  const formPanel=$("formPanel");
  if(formPanel){
-   formPanel.hidden=!bookingOpen||completed||!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
+   formPanel.hidden=completed||!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
    $("bookingSummary").textContent=formPanel.hidden?"":course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+" — journée entière, horaires communiqués ultérieurement. Lieu : "+address;
    if(!submitting&&!pending&&!completed)$("preview").textContent="";
-   if(!formPanel.hidden)setupChallenge();
+   if(!formPanel.hidden&&bookingOpen)setupChallenge();
  }
 }
 $("prev").onclick=()=>{view.setMonth(view.getMonth()-1);selected="";render();};
 $("next").onclick=()=>{view.setMonth(view.getMonth()+1);selected="";render();};
 render();
-async function refreshPlanning(){try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();bookingOpen=d.reservations===true&&typeof d.siteKey==="string"&&!!d.siteKey;siteKey=d.siteKey;$("openingNotice").hidden=bookingOpen;classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}}
+async function refreshPlanning(){try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();bookingOpen=d.reservations===true&&typeof d.siteKey==="string"&&!!d.siteKey;siteKey=d.siteKey;$("openingNotice").hidden=bookingOpen;$("reviewNotice").hidden=bookingOpen;$("submitBooking").textContent=bookingOpen?"Confirmer mon inscription":"Tester le formulaire sans envoi";$("submitBooking").disabled=bookingOpen&&!challengeToken;classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}}
 refreshPlanning();
 
 const form=$("bookingForm");
@@ -60,7 +60,9 @@ if(form){
  form.addEventListener("input",()=>{$("preview").textContent="";});
  form.addEventListener("submit",async e=>{
    e.preventDefault();
-   if(submitting||completed||!bookingOpen||!challengeToken||!selected||$("formPanel").hidden||!form.reportValidity())return;
+   if(submitting||completed||!selected||$("formPanel").hidden||!form.reportValidity())return;
+   if(!bookingOpen){$("preview").textContent="Test local réussi : aucune inscription enregistrée, aucun mail envoyé. Utilisez uniquement des données fictives.";return;}
+   if(!challengeToken)return;
    const data=Object.fromEntries(new FormData(form));
    if(Object.entries(data).some(([k,v])=>k!=="Acceptation"&&!String(v).trim())){
      $("preview").textContent="Veuillez compléter tous les champs obligatoires.";return;
