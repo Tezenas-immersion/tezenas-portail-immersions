@@ -22,7 +22,7 @@ function render(){
  for(let d=1;d<=new Date(view.getFullYear(),view.getMonth()+1,0).getDate();d++){
   const date=iso(view.getFullYear(),view.getMonth(),d),daySlots=slots.filter(s=>ids.has(s.classId)&&s.date===date),capacity=daySlots.reduce((a,s)=>a+s.remaining,0);
   const b=button(String(d),()=>{selected=date;render();});b.disabled=capacity===0;
-  if(capacity){b.classList.add("open");b.append(node("small",capacity+" libres"));b.title=fmt.format(new Date(date+"T12:00:00Z"))+" — "+capacity+" places restantes";}
+  if(capacity){b.classList.add("open");b.append(node("small",capacity+(capacity===1?" place libre":" places libres")));b.title=fmt.format(new Date(date+"T12:00:00Z"))+" — "+capacity+(capacity===1?" place restante":" places restantes");}
   if(daySlots.length&&!capacity)b.append(node("small","Complet"));if(selected===date)b.classList.add("active");cells.push(b);
  }
  $("calendar").replaceChildren(...cells);
@@ -38,7 +38,8 @@ function render(){
 $("prev").onclick=()=>{view.setMonth(view.getMonth()-1);selected="";render();};
 $("next").onclick=()=>{view.setMonth(view.getMonth()+1);selected="";render();};
 render();
-(async()=>{try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();bookingOpen=d.reservations===true&&typeof d.siteKey==="string"&&!!d.siteKey;siteKey=d.siteKey;$("openingNotice").hidden=bookingOpen;classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}})();
+async function refreshPlanning(){try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();bookingOpen=d.reservations===true&&typeof d.siteKey==="string"&&!!d.siteKey;siteKey=d.siteKey;$("openingNotice").hidden=bookingOpen;classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}}
+refreshPlanning();
 
 const form=$("bookingForm");
 if(form){
@@ -79,6 +80,7 @@ if(form){
        completed=true;pending=null;form.reset();
        $("formPanel").hidden=true;
        $("successPanel").hidden=false;
+       await refreshPlanning();
        $("successPanel").scrollIntoView({block:"start"});
        return;
      }
