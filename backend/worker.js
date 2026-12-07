@@ -239,7 +239,7 @@ const handler = {
       if(request.method!=="POST")return json({error:"method_not_allowed"},405);
       const auth=await authorize(request);if(auth!==200)return json({error:"unauthorized"},auth);
       const claims=object(request.headers.get("Authorization").slice(7).split(".")[1]);
-      if(!["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8"].includes(claims.oid))return json({error:"forbidden"},403);
+      if(!["e62eefed-b221-466c-be5f-d78e76d51390","ebd68564-347d-4166-958f-54a8237105a8","9b898e2c-8a06-4ed8-8aa2-2464061c7cad"].includes(claims.oid))return json({error:"forbidden"},403);
       try{
         const raw=await request.text();if(raw.length>100)return json({error:"invalid_input"},400);
         const b=JSON.parse(raw);if(!["BTS","CTM"].includes(b?.campus))return json({error:"invalid_input"},400);
