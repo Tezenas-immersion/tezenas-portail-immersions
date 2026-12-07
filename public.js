@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id), node=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e;}, button=(text,fn)=>{const b=node("button",text);b.type="button";b.onclick=fn;return b;};
 const today=new Date(),year=today.getMonth()>=8?today.getFullYear():today.getFullYear()-1;
 $("year").textContent="Année scolaire "+year+"–"+(year+1);
+let bookingOpen=false,siteKey=null,widget=null,challengeToken="",pending=null,submitting=false,completed=false,challengeTimer=null;
 let classes=[],slots=[],way="",course="",view=new Date(today.getFullYear(),today.getMonth(),1),selected="",loaded=false;
 const alternate=["BTS Comptabilité et Gestion","BTS Professions immobilières","BTS NDRC","BTS MCO","BTS GPME"];
 const iso=(y,m,d)=>[y,String(m+1).padStart(2,"0"),String(d).padStart(2,"0")].join("-");
@@ -25,18 +26,19 @@ function render(){
   if(daySlots.length&&!capacity)b.append(node("small","Complet"));if(selected===date)b.classList.add("active");cells.push(b);
  }
  $("calendar").replaceChildren(...cells);
- $("selection").textContent=selected?course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+". Les inscriptions ne sont pas encore ouvertes.":"";
+ $("selection").textContent=selected?course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+(bookingOpen?"":" — Les inscriptions ne sont pas encore ouvertes."):"";
  const formPanel=$("formPanel");
  if(formPanel){
-   formPanel.hidden=!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
+   formPanel.hidden=!bookingOpen||completed||!selected||!slots.some(s=>ids.has(s.classId)&&s.date===selected&&s.remaining>0);
    $("bookingSummary").textContent=formPanel.hidden?"":course+" — "+fmt.format(new Date(selected+"T12:00:00Z"))+" — journée entière, horaires communiqués ultérieurement. Lieu : "+address;
-   $("preview").textContent="";
+   if(!submitting&&!pending&&!completed)$("preview").textContent="";
+   if(!formPanel.hidden)setupChallenge();
  }
 }
 $("prev").onclick=()=>{view.setMonth(view.getMonth()-1);selected="";render();};
 $("next").onclick=()=>{view.setMonth(view.getMonth()+1);selected="";render();};
 render();
-(async()=>{try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}})();
+(async()=>{try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/planning",{cache:"no-store"});if(!r.ok)throw Error();const d=await r.json();if(!Array.isArray(d.classes)||!Array.isArray(d.slots))throw Error();bookingOpen=d.reservations===true&&typeof d.siteKey==="string"&&!!d.siteKey;siteKey=d.siteKey;$("openingNotice").hidden=bookingOpen;classes=d.classes.sort((a,b)=>a.order-b.order);slots=d.slots;loaded=true;$("status").textContent="";render();}catch{$("status").textContent="Le planning est momentanément indisponible. Veuillez réessayer ultérieurement.";}})();
 
 const form=$("bookingForm");
 if(form){
@@ -55,16 +57,44 @@ if(form){
    $("emailLabel").textContent=age<18?"Adresse mail des parents (élève mineur)":"Adresse mail de l’élève";
  });
  form.addEventListener("input",()=>{$("preview").textContent="";});
- form.addEventListener("submit",e=>{
+ form.addEventListener("submit",async e=>{
    e.preventDefault();
-   if(!selected||$("formPanel").hidden||!form.reportValidity())return;
+   if(submitting||completed||!bookingOpen||!challengeToken||!selected||$("formPanel").hidden||!form.reportValidity())return;
    const data=Object.fromEntries(new FormData(form));
    if(Object.entries(data).some(([k,v])=>k!=="Acceptation"&&!String(v).trim())){
      $("preview").textContent="Veuillez compléter tous les champs obligatoires.";return;
    }
-   $("preview").textContent="Formulaire de démonstration validé. Aucune réservation, donnée ou convention n’a été envoyée ou enregistrée.";
+   delete data["cf-turnstile-response"];
+   data.Acceptation=data.Acceptation==="true";
+   const body={title:course,way,date:selected,candidate:data};
+   const key=JSON.stringify(body);
+   if(pending&&pending.key!==key){$("preview").textContent="Une demande est en attente. Conservez les mêmes informations pour vérifier son résultat.";return;}
+   if(!pending)pending={key,requestId:"imm-"+crypto.randomUUID().replaceAll("-","")};
+   submitting=true;$("submitBooking").disabled=true;$("formFields").disabled=true;
+   $("preview").textContent="Enregistrement de votre inscription…";
+   try{
+     const res=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/booking",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...body,requestId:pending.requestId,turnstileToken:challengeToken})});
+     const result=await res.json();
+     if(res.ok&&result.saved){
+       completed=true;pending=null;form.reset();
+       $("formPanel").hidden=true;
+       $("successPanel").hidden=false;
+       $("successPanel").scrollIntoView({block:"start"});
+       return;
+     }
+     if([400,409,429].includes(res.status))pending=null;
+     $("preview").textContent=({full_or_closed:"Cette journée est complète ou fermée.",deadline:"Le délai d’inscription est dépassé.",duplicate_booking:"Une inscription existe déjà pour ce candidat à cette date.",rate_limit:"Limite de demandes atteinte.",verification_failed:"Vérification expirée. Réessayez.",registration_closed:"Les inscriptions sont fermées."}[result.error]||"Impossible de confirmer le résultat. Réessayez avec les mêmes informations.");
+   }catch{$("preview").textContent="Résultat incertain. Réessayez avec les mêmes informations.";}
+   finally{submitting=false;if(!completed){$("formFields").disabled=false;challengeToken="";$("submitBooking").disabled=true;if(widget!==null)window.turnstile.reset(widget);}}
+
  });
  $("formFields").disabled=false;
 }
 
 (async()=>{try{const r=await fetch("https://tezenas-immersions-api.tezenas-immersion.workers.dev/public/communication",{cache:"no-store"});if(!r.ok)return;const d=await r.json();if(typeof d.welcome==="string"&&d.welcome.trim()){$("welcomeText").textContent=d.welcome;$("welcomePanel").hidden=false;}}catch{}})();
+
+function setupChallenge(){
+ if(widget!==null||!bookingOpen||!siteKey)return;
+ if(!window.turnstile){if(challengeTimer===null)challengeTimer=setTimeout(()=>{challengeTimer=null;if(!$("formPanel").hidden)setupChallenge();},500);return;}
+ widget=window.turnstile.render("#challenge",{sitekey:siteKey,action:"immersion_booking","response-field":false,callback:t=>{challengeToken=t;$("submitBooking").disabled=submitting||completed;},"expired-callback":()=>{challengeToken="";$("submitBooking").disabled=true;},"error-callback":()=>{challengeToken="";$("submitBooking").disabled=true;$("preview").textContent="La vérification anti-robot est indisponible. Réessayez.";}});
+}
