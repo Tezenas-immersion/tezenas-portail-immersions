@@ -116,7 +116,7 @@ async function upload(env,token,filename,bytes,contentType){
 }
 const formatDate=d=>{if(typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(d))throw Error("date_invalid");return d.split("-").reverse().join("/");};
 export async function generateRecipe(env,g,row){
- if(!idOK(row.ReservationID)||!["Voie scolaire","Apprentissage"].includes(row.Voie)||row.Statut!=="Confirmee"||row.VersionAcceptation!=="V1.0")throw Error("recipe_only");
+ if(!idOK(row.ReservationID)||!["Voie scolaire","Apprentissage"].includes(row.Voie)||row.Statut!=="Validee"||row.VersionAcceptation!=="V1.0")throw Error("recipe_only");
  const values=Object.fromEntries(keys.filter(k=>!["DateNaissance","DateImmersion","DateRedaction"].includes(k)).map(k=>[k,row[k]]));
  values.DateNaissance=formatDate(row.DateNaissance);values.DateImmersion=formatDate(row.DateImmersion);
  values.DateRedaction=new Intl.DateTimeFormat("fr-FR",{timeZone:"Europe/Paris",day:"numeric",month:"long",year:"numeric"}).format(new Date());
