@@ -69,6 +69,7 @@ if(form){
    }
    delete data["cf-turnstile-response"];
    data.Acceptation=data.Acceptation==="true";
+   data.PrivacyConsent=data.PrivacyConsent==="true";
    const body={title:course,way,date:selected,candidate:data};
    const key=JSON.stringify(body);
    if(pending&&pending.key!==key){$("preview").textContent="Une demande est en attente. Conservez les mêmes informations pour vérifier son résultat.";return;}
