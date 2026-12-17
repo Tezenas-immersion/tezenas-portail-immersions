@@ -4,6 +4,9 @@
   "compatibility_date": "2026-11-27",
   "workers_dev": true,
   "keep_vars": true,
+  "vars": {
+    "PUBLIC_BOOKING_ENABLED": "true"
+  },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
